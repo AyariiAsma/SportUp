@@ -1,0 +1,70 @@
+import { execSync } from 'child_process';
+import path from 'path';
+import { prisma } from './client';
+import { SPORT_LIST } from '@sportup/shared';
+
+export async function autoMigrate() {
+  console.log('🔄 Checking and auto-migrating database schema...');
+
+  // Step 1: Ensure critical columns exist immediately with raw SQL
+  try {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "expoPushToken" TEXT;`);
+    await prisma.$executeRawUnsafe(`ALTER TABLE "sports" ADD COLUMN IF NOT EXISTS "trackingMode" TEXT NOT NULL DEFAULT 'GPS';`);
+    await prisma.$executeRawUnsafe(`ALTER TABLE "sports" ADD COLUMN IF NOT EXISTS "metadata" JSONB;`);
+    await prisma.$executeRawUnsafe(`ALTER TABLE "posts" ADD COLUMN IF NOT EXISTS "sportId" TEXT;`);
+    await prisma.$executeRawUnsafe(`ALTER TABLE "posts" ADD COLUMN IF NOT EXISTS "eventId" TEXT;`);
+    console.log('✅ Critical columns verified via raw SQL');
+  } catch (sqlErr: any) {
+    console.warn('⚠️ Raw SQL column add warning:', sqlErr.message);
+  }
+
+  // Step 2: Run prisma db push via CLI to synchronize full schema
+  try {
+    const schemaPath = path.resolve(__dirname, '../../prisma/schema.prisma');
+    console.log('🚀 Running prisma db push...');
+    const out = execSync(`npx prisma db push --schema="${schemaPath}" --accept-data-loss`, {
+      encoding: 'utf-8',
+      env: process.env,
+    });
+    console.log('✅ prisma db push output:\n', out);
+  } catch (cliErr: any) {
+    console.error('⚠️ CLI prisma db push failed:', cliErr.message);
+  }
+
+  // Step 3: Seed sports
+  try {
+    for (const cfg of SPORT_LIST) {
+      await prisma.sport.upsert({
+        where: { name: cfg.id },
+        update: {
+          label: cfg.name,
+          icon: cfg.icon,
+          color: cfg.color,
+          trackingMode: cfg.trackingMode,
+          metadata: {
+            metrics: cfg.metrics,
+            eventExtraFields: cfg.eventExtraFields,
+            partnerFields: cfg.partnerFields,
+            filters: cfg.filters,
+          } as any,
+        },
+        create: {
+          name: cfg.id,
+          label: cfg.name,
+          icon: cfg.icon,
+          color: cfg.color,
+          trackingMode: cfg.trackingMode,
+          metadata: {
+            metrics: cfg.metrics,
+            eventExtraFields: cfg.eventExtraFields,
+            partnerFields: cfg.partnerFields,
+            filters: cfg.filters,
+          } as any,
+        },
+      });
+    }
+    console.log('✅ Auto-seed sports completed');
+  } catch (seedErr: any) {
+    console.warn('⚠️ Auto-seed sports warning:', seedErr.message);
+  }
+}

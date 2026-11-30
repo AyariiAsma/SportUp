@@ -24,6 +24,7 @@ import { kudosRoutes } from './modules/kudos/kudos.routes';
 import { eventExtRoutes } from './modules/events/eventExt.routes';
 import { partnerRoutes } from './modules/partners/partner.routes';
 import { chatRoutes } from './modules/chat/chat.routes';
+import { autoMigrate } from './prisma/autoMigrate';
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -82,9 +83,20 @@ export async function buildServer() {
       data: {
         status: 'ok',
         timestamp: new Date().toISOString(),
-        version: '1.0.0',
+        version: '1.0.2',
       },
     };
+  });
+
+  // ─── Admin Sync DB ───────────────────────────────────
+
+  app.all('/api/v1/admin/sync-db', async (request, reply) => {
+    try {
+      await autoMigrate();
+      return { success: true, message: 'Database schema synchronized and seeded successfully' };
+    } catch (err: any) {
+      return reply.status(500).send({ success: false, error: err.message });
+    }
   });
 
   // ─── Routes ──────────────────────────────────────────
@@ -146,6 +158,7 @@ export async function buildServer() {
 
 async function start() {
   try {
+    await autoMigrate();
     const app = await buildServer();
 
     await app.listen({ port: PORT, host: HOST });
