@@ -21,7 +21,7 @@ export const getApiUrl = (): string => {
     }
   }
 
-  return 'http://10.13.54.159:3000/api/v1';
+  return 'https://sportup-8icn.onrender.com/api/v1';
 };
 
 export const api = axios.create({
