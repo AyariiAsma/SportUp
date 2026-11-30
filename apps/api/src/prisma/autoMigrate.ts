@@ -22,7 +22,7 @@ export async function autoMigrate() {
   try {
     const schemaPath = path.resolve(__dirname, '../../prisma/schema.prisma');
     console.log('🚀 Running prisma db push...');
-    const out = execSync(`npx prisma db push --schema="${schemaPath}" --accept-data-loss`, {
+    const out = execSync(`npx prisma db push --schema="${schemaPath}" --accept-data-loss --skip-generate`, {
       encoding: 'utf-8',
       env: process.env,
     });
