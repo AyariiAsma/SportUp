@@ -1,5 +1,4 @@
-import { View, Text, StyleSheet, KeyboardAvoidingView, Platform, ScrollView, Alert, TouchableOpacity, Image } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, Alert, TouchableOpacity, Image } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -7,8 +6,7 @@ import { updateProfileSchema, type UpdateProfileInput } from '@sportup/shared';
 import * as ImagePicker from 'expo-image-picker';
 import { useQueryClient } from '@tanstack/react-query';
 import { theme } from '../../../src/theme';
-import { Button } from '../../../src/components/common/Button';
-import { TextInput } from '../../../src/components/common/TextInput';
+import { AppTextInput, FormScreen, StickyActionBar } from '../../../src/components/common';
 import { AddressSelector } from '../../../src/components/common/AddressSelector';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { authService } from '../../../src/services/auth.service';
@@ -119,132 +117,124 @@ export default function EditProfileScreen() {
   const localityValue = watch('locality');
 
   return (
-    <SafeAreaView style={styles.container}>
-      <KeyboardAvoidingView 
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.keyboardView}
-      >
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          <View style={styles.header}>
-            <Text style={styles.title}>Edit Profile</Text>
+    <FormScreen
+      header={
+        <View style={styles.header}>
+          <Text style={styles.title}>Edit Profile</Text>
+        </View>
+      }
+      footer={
+        <StickyActionBar
+          primaryButton={{
+            label: 'Save Changes',
+            onPress: handleSubmit(onSubmit, onError),
+            isLoading,
+          }}
+          secondaryButton={{
+            label: 'Cancel',
+            onPress: () => router.back(),
+            variant: 'ghost',
+          }}
+        />
+      }
+      contentContainerStyle={styles.scrollContent}
+    >
+      <View style={styles.avatarSection}>
+        <TouchableOpacity onPress={pickAvatar} style={styles.avatarWrap} activeOpacity={0.8}>
+          {avatarUri ? (
+            <Image source={{ uri: avatarUri }} style={styles.avatarImg} />
+          ) : (
+            <View style={styles.avatarPlaceholder}>
+              <Text style={styles.avatarLetter}>
+                {user?.name?.charAt(0).toUpperCase() || 'U'}
+              </Text>
+            </View>
+          )}
+          <View style={styles.cameraBadge}>
+            <Text style={styles.cameraIcon}>📷</Text>
           </View>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={pickAvatar}>
+          <Text style={styles.changePhotoText}>Change Profile Photo</Text>
+        </TouchableOpacity>
+      </View>
 
-          {/* ── Avatar Edit ── */}
-          <View style={styles.avatarSection}>
-            <TouchableOpacity onPress={pickAvatar} style={styles.avatarWrap} activeOpacity={0.8}>
-              {avatarUri ? (
-                <Image key={avatarUri} source={{ uri: avatarUri }} style={styles.avatarImg} />
-              ) : (
-                <View style={styles.avatarPlaceholder}>
-                  <Text style={styles.avatarLetter}>{user?.name?.charAt(0) || 'U'}</Text>
-                </View>
-              )}
-              <View style={styles.cameraBadge}>
-                <Text style={styles.cameraIcon}>📷</Text>
-              </View>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={pickAvatar}>
-              <Text style={styles.changePhotoText}>Change Profile Photo</Text>
-            </TouchableOpacity>
-          </View>
+      <View style={styles.form}>
+        <Controller
+          control={control}
+          name="name"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppTextInput
+              label="Full Name"
+              placeholder="John Doe"
+              autoCapitalize="words"
+              returnKeyType="next"
+              onBlur={onBlur}
+              onChangeText={onChange}
+              value={value}
+              error={errors.name?.message}
+            />
+          )}
+        />
 
-          <View style={styles.form}>
-            <Controller
-              control={control}
-              name="name"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  label="Full Name"
-                  placeholder="John Doe"
-                  autoCapitalize="words"
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  value={value}
-                  error={errors.name?.message}
-                />
-              )}
+        <Controller
+          control={control}
+          name="username"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppTextInput
+              label="Username"
+              placeholder="johndoe"
+              autoCapitalize="none"
+              returnKeyType="next"
+              onBlur={onBlur}
+              onChangeText={onChange}
+              value={value}
+              error={errors.username?.message}
             />
+          )}
+        />
 
-            <Controller
-              control={control}
-              name="username"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  label="Username"
-                  placeholder="johndoe"
-                  autoCapitalize="none"
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  value={value}
-                  error={errors.username?.message}
-                />
-              )}
+        <Controller
+          control={control}
+          name="bio"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppTextInput
+              label="Bio"
+              placeholder="Tell us about yourself..."
+              multiline
+              maxHeight={140}
+              onBlur={onBlur}
+              onChangeText={onChange}
+              value={value || ''}
+              error={errors.bio?.message}
             />
+          )}
+        />
 
-            <Controller
-              control={control}
-              name="bio"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  label="Bio"
-                  placeholder="Tell us about yourself..."
-                  multiline
-                  numberOfLines={3}
-                  style={styles.textArea}
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  value={value}
-                  error={errors.bio?.message}
-                />
-              )}
-            />
-
-            <AddressSelector
-              region={regionValue}
-              city={cityValue}
-              locality={localityValue}
-              onChange={(newRegion, newCity, newLocality) => {
-                setValue('region', newRegion, { shouldValidate: true });
-                setValue('city', newCity, { shouldValidate: true });
-                setValue('locality', newLocality, { shouldValidate: true });
-              }}
-            />
-
-            <Button
-              title="Save Changes"
-              onPress={handleSubmit(onSubmit, onError)}
-              isLoading={isLoading}
-              style={styles.submitBtn}
-            />
-            
-            <Button
-              title="Cancel"
-              variant="ghost"
-              onPress={() => router.back()}
-              style={styles.cancelBtn}
-            />
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+        <AddressSelector
+          region={regionValue}
+          city={cityValue}
+          locality={localityValue}
+          onChange={(newRegion, newCity, newLocality) => {
+            setValue('region', newRegion, { shouldValidate: true });
+            setValue('city', newCity, { shouldValidate: true });
+            setValue('locality', newLocality, { shouldValidate: true });
+          }}
+        />
+      </View>
+    </FormScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  keyboardView: {
-    flex: 1,
-  },
   scrollContent: {
-    flexGrow: 1,
     padding: theme.spacing.xl,
+    paddingBottom: 24,
   },
   header: {
-    marginBottom: theme.spacing.md,
-    marginTop: theme.spacing.md,
+    paddingHorizontal: theme.spacing.xl,
+    paddingTop: theme.spacing.md,
+    paddingBottom: theme.spacing.sm,
   },
   title: {
     fontSize: theme.typography.size.xl,
@@ -302,18 +292,6 @@ const styles = StyleSheet.create({
     marginTop: theme.spacing.xs,
   },
   form: {
-    marginBottom: theme.spacing.xl,
+    marginBottom: theme.spacing.md,
   },
-  textArea: {
-    minHeight: 100,
-    textAlignVertical: 'top',
-  },
-  submitBtn: {
-    width: '100%',
-    marginTop: theme.spacing.md,
-  },
-  cancelBtn: {
-    width: '100%',
-    marginTop: theme.spacing.sm,
-  }
 });

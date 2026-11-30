@@ -92,9 +92,10 @@ export function MentionTextInput({ value, onChangeText, placeholder, style }: Pr
         value={value}
         onChangeText={handleChange}
         placeholder={placeholder ?? 'Add a comment... type @ to mention'}
-        placeholderTextColor={theme.colors.textMuted}
+        placeholderTextColor="#94A3B8"
         multiline
         returnKeyType="send"
+        maxFontSizeMultiplier={1.3}
       />
     </View>
   );
@@ -128,7 +129,7 @@ const styles = StyleSheet.create({
     color: theme.colors.text,
     fontFamily: theme.typography.fontFamily.regular,
     maxHeight: 100,
-    minHeight: 44,
+    minHeight: 48,
   },
   dropdown: {
     position: 'absolute',

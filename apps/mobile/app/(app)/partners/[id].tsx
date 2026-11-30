@@ -8,6 +8,8 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -17,7 +19,7 @@ import { theme } from '../../../src/theme';
 import { partnerService } from '../../../src/services/partner.service';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { Button } from '../../../src/components/common/Button';
-import { TextInput } from '../../../src/components/common/TextInput';
+import { AppTextInput } from '../../../src/components/common/AppTextInput';
 
 export default function PartnerRequestDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -96,7 +98,11 @@ export default function PartnerRequestDetailScreen() {
         <View style={{ width: 40 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.badgeRow}>
           <View style={[styles.badge, { borderColor: item.sport.color }]}>
             <Text style={{ color: item.sport.color, fontWeight: '700', fontSize: 12 }}>
@@ -151,7 +157,7 @@ export default function PartnerRequestDetailScreen() {
               </View>
             ) : item.status === 'OPEN' ? (
               <>
-                <TextInput
+                <AppTextInput
                   label="Message to host (optional)"
                   placeholder="Hey! I run around 5:30/km too..."
                   value={joinMessage}
@@ -207,6 +213,7 @@ export default function PartnerRequestDetailScreen() {
           </View>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

@@ -3,8 +3,6 @@ import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
-  ScrollView,
   TouchableOpacity,
   Alert,
 } from 'react-native';
@@ -13,9 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { getSportConfig, type PartnerLevel } from '@sportup/shared';
 import { theme } from '../../../src/theme';
-import { TextInput } from '../../../src/components/common/TextInput';
-import { Button } from '../../../src/components/common/Button';
-import { SportSwitcherChips } from '../../../src/components/common/SportSwitcherChips';
+import { AppTextInput, FormScreen, StickyActionBar, SportSwitcherChips } from '../../../src/components/common';
 import { sportService } from '../../../src/services/sport.service';
 import { partnerService } from '../../../src/services/partner.service';
 import { useLocationStore } from '../../../src/stores/location.store';
@@ -91,152 +87,158 @@ export default function CreatePartnerRequestScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="arrow-back" size={22} color={theme.colors.text} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Find a Training Partner</Text>
-        <View style={{ width: 40 }} />
-      </View>
-
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <Text style={styles.label}>Sport</Text>
-        <SportSwitcherChips
-          showAll={false}
-          selectedSportId={sportId}
-          sports={sports}
-          onSelect={(id) => {
-            if (id) {
-              setSportId(id);
-              setMetadata({});
-            }
+    <FormScreen
+      header={
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+            <Ionicons name="arrow-back" size={22} color={theme.colors.text} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Find a Training Partner</Text>
+          <View style={{ width: 40 }} />
+        </View>
+      }
+      footer={
+        <StickyActionBar
+          primaryButton={{
+            label: createMutation.isPending ? 'Posting...' : 'Post Partner Request',
+            onPress: handleSubmit,
+            isLoading: createMutation.isPending,
           }}
         />
+      }
+      contentContainerStyle={styles.scroll}
+    >
+      <Text style={styles.label}>Sport</Text>
+      <SportSwitcherChips
+        showAll={false}
+        selectedSportId={sportId}
+        sports={sports}
+        onSelect={(id) => {
+          if (id) {
+            setSportId(id);
+            setMetadata({});
+          }
+        }}
+      />
 
-        <TextInput
-          label="Title"
-          placeholder={`e.g. Morning ${sportConfig.name} session`}
-          value={title}
-          onChangeText={setTitle}
-        />
+      <AppTextInput
+        label="Title"
+        placeholder={`e.g. Morning ${sportConfig.name} session`}
+        value={title}
+        onChangeText={setTitle}
+        returnKeyType="next"
+      />
 
-        <TextInput
-          label="Location"
-          placeholder="Park, court, pool, or neighborhood"
-          value={locationName}
-          onChangeText={setLocationName}
-        />
+      <AppTextInput
+        label="Location"
+        placeholder="Park, court, pool, or neighborhood"
+        value={locationName}
+        onChangeText={setLocationName}
+        returnKeyType="next"
+      />
 
-        <View style={styles.row}>
-          <View style={{ flex: 1 }}>
-            <TextInput
-              label="Max Partners"
-              keyboardType="numeric"
-              value={maxPartners}
-              onChangeText={setMaxPartners}
-            />
-          </View>
-          <View style={{ flex: 1 }}>
-            <TextInput
-              label="Starts in (hours)"
-              keyboardType="numeric"
-              value={hoursAhead}
-              onChangeText={setHoursAhead}
-            />
-          </View>
+      <View style={styles.row}>
+        <View style={{ flex: 1 }}>
+          <AppTextInput
+            label="Max Partners"
+            keyboardType="numeric"
+            value={maxPartners}
+            onChangeText={setMaxPartners}
+            returnKeyType="next"
+          />
         </View>
+        <View style={{ flex: 1 }}>
+          <AppTextInput
+            label="Starts in (hours)"
+            keyboardType="numeric"
+            value={hoursAhead}
+            onChangeText={setHoursAhead}
+            returnKeyType="done"
+          />
+        </View>
+      </View>
 
-        <Text style={styles.label}>Skill Level</Text>
-        <View style={styles.chipRow}>
-          {LEVELS.map((l) => {
-            const active = level === l;
+      <Text style={styles.label}>Skill Level</Text>
+      <View style={styles.chipRow}>
+        {LEVELS.map((l) => {
+          const active = level === l;
+          return (
+            <TouchableOpacity
+              key={l}
+              onPress={() => setLevel(l)}
+              style={[styles.chip, active && styles.chipActive]}
+            >
+              <Text style={[styles.chipText, active && styles.chipTextActive]}>{l}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {sportConfig.partnerFields.length > 0 && (
+        <View style={{ marginTop: 12 }}>
+          <Text style={styles.label}>{sportConfig.name} Preferences</Text>
+          {sportConfig.partnerFields.map((field) => {
+            const val = metadata[field.key];
+            if (field.type === 'select' && field.options) {
+              return (
+                <View key={field.key} style={{ marginBottom: 10 }}>
+                  <Text style={styles.subLabel}>{field.label}</Text>
+                  <View style={styles.chipRow}>
+                    {field.options.map((opt) => {
+                      const active = val === opt;
+                      return (
+                        <TouchableOpacity
+                          key={opt}
+                          onPress={() => setMetadata((m) => ({ ...m, [field.key]: opt }))}
+                          style={[styles.chip, active && { backgroundColor: sportConfig.color, borderColor: sportConfig.color }]}
+                        >
+                          <Text style={[styles.chipText, active && { color: '#fff' }]}>{opt}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              );
+            }
             return (
-              <TouchableOpacity
-                key={l}
-                onPress={() => setLevel(l)}
-                style={[styles.chip, active && styles.chipActive]}
-              >
-                <Text style={[styles.chipText, active && styles.chipTextActive]}>{l}</Text>
-              </TouchableOpacity>
+              <AppTextInput
+                key={field.key}
+                label={field.unit ? `${field.label} (${field.unit})` : field.label}
+                placeholder={field.placeholder}
+                keyboardType={field.type === 'number' ? 'numeric' : 'default'}
+                value={val != null ? String(val) : ''}
+                onChangeText={(txt) =>
+                  setMetadata((m) => ({
+                    ...m,
+                    [field.key]: field.type === 'number' && txt !== '' ? Number(txt) : txt,
+                  }))
+                }
+              />
             );
           })}
         </View>
+      )}
 
-        {sportConfig.partnerFields.length > 0 && (
-          <View style={{ marginTop: 12 }}>
-            <Text style={styles.label}>{sportConfig.name} Preferences</Text>
-            {sportConfig.partnerFields.map((field) => {
-              const val = metadata[field.key];
-              if (field.type === 'select' && field.options) {
-                return (
-                  <View key={field.key} style={{ marginBottom: 10 }}>
-                    <Text style={styles.subLabel}>{field.label}</Text>
-                    <View style={styles.chipRow}>
-                      {field.options.map((opt) => {
-                        const active = val === opt;
-                        return (
-                          <TouchableOpacity
-                            key={opt}
-                            onPress={() => setMetadata((m) => ({ ...m, [field.key]: opt }))}
-                            style={[styles.chip, active && { backgroundColor: sportConfig.color, borderColor: sportConfig.color }]}
-                          >
-                            <Text style={[styles.chipText, active && { color: '#fff' }]}>{opt}</Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                  </View>
-                );
-              }
-              return (
-                <TextInput
-                  key={field.key}
-                  label={field.unit ? `${field.label} (${field.unit})` : field.label}
-                  placeholder={field.placeholder}
-                  keyboardType={field.type === 'number' ? 'numeric' : 'default'}
-                  value={val != null ? String(val) : ''}
-                  onChangeText={(txt) =>
-                    setMetadata((m) => ({
-                      ...m,
-                      [field.key]: field.type === 'number' && txt !== '' ? Number(txt) : txt,
-                    }))
-                  }
-                />
-              );
-            })}
-          </View>
-        )}
-
-        <TextInput
-          label="Notes (optional)"
-          placeholder="Pace, gear, or meeting point details..."
-          multiline
-          numberOfLines={3}
-          value={description}
-          onChangeText={setDescription}
-        />
-
-        <View style={{ marginTop: 16 }}>
-          <Button
-            title={createMutation.isPending ? 'Posting...' : 'Post Partner Request'}
-            onPress={handleSubmit}
-            disabled={createMutation.isPending}
-          />
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+      <AppTextInput
+        label="Notes (optional)"
+        placeholder="Pace, gear, or meeting point details..."
+        multiline
+        maxHeight={120}
+        value={description}
+        onChangeText={setDescription}
+      />
+    </FormScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: theme.colors.background },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingTop: 12,
+    paddingBottom: 8,
   },
   backBtn: {
     width: 40,
@@ -247,11 +249,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   headerTitle: { color: theme.colors.text, fontSize: 18, fontWeight: '700' },
-  scroll: { padding: 16, gap: 10, paddingBottom: 40 },
-  label: { color: theme.colors.textSecondary, fontSize: 13, fontWeight: '600', marginTop: 4 },
+  scroll: { padding: 16, gap: 10, paddingBottom: 24 },
+  label: { color: theme.colors.textSecondary, fontSize: 13, fontWeight: '600', marginTop: 4, marginBottom: 4 },
   subLabel: { color: theme.colors.textMuted, fontSize: 12, marginBottom: 6 },
   row: { flexDirection: 'row', gap: 10 },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4, marginBottom: 8 },
   chip: {
     paddingHorizontal: 12,
     paddingVertical: 8,

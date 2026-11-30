@@ -7,14 +7,16 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Modal,
-  TextInput,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../../../src/theme';
+import { AppTextInput } from '../../../src/components/common/AppTextInput';
 import { analyticsService, AthleteGoalItem } from '../../../src/services/analytics.service';
 import { SportActivityType } from '@sportup/shared';
 import { format } from 'date-fns';
@@ -215,7 +217,10 @@ export default function GoalsScreen() {
 
       {/* Create Goal Modal */}
       <Modal visible={modalVisible} transparent animationType="slide" onRequestClose={() => setModalVisible(false)}>
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={styles.modalSheet}>
             <View style={styles.modalHandle} />
             <Text style={styles.modalTitle}>New Training Goal</Text>
@@ -250,16 +255,13 @@ export default function GoalsScreen() {
               ))}
             </View>
 
-            <Text style={styles.inputLabel}>
-              Target ({targetType === 'DISTANCE_KM' ? 'km' : targetType === 'DURATION_MIN' ? 'minutes' : 'sessions'})
-            </Text>
-            <TextInput
-              style={styles.textInput}
+            <AppTextInput
+              label={`Target (${targetType === 'DISTANCE_KM' ? 'km' : targetType === 'DURATION_MIN' ? 'minutes' : 'sessions'})`}
               placeholder="e.g. 50"
-              placeholderTextColor={theme.colors.textMuted}
               keyboardType="numeric"
               value={targetValue}
               onChangeText={setTargetValue}
+              returnKeyType="done"
             />
 
             <View style={styles.modalActions}>
@@ -275,7 +277,7 @@ export default function GoalsScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );

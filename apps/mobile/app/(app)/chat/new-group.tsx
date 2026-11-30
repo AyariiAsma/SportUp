@@ -7,13 +7,14 @@ import {
   FlatList,
   TouchableOpacity,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../../../src/theme';
-import { TextInput } from '../../../src/components/common/TextInput';
-import { Button } from '../../../src/components/common/Button';
+import { AppTextInput, StickyActionBar } from '../../../src/components/common';
 import { userSearchService } from '../../../src/services/user.service';
 import { chatService } from '../../../src/services/chat.service';
 
@@ -47,6 +48,8 @@ export default function NewGroupChatScreen() {
     );
   };
 
+  const canSubmit = title.trim().length >= 2 && selectedIds.length > 0 && !createMutation.isPending;
+
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
@@ -57,49 +60,61 @@ export default function NewGroupChatScreen() {
         <View style={{ width: 40 }} />
       </View>
 
-      <View style={styles.body}>
-        <TextInput
-          label="Group Name"
-          placeholder="e.g. Sunday Morning Runners"
-          value={title}
-          onChangeText={setTitle}
-        />
-        <TextInput
-          label="Search Members"
-          placeholder="Type a name or username..."
-          value={query}
-          onChangeText={setQuery}
-        />
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View style={styles.body}>
+          <AppTextInput
+            label="Group Name"
+            placeholder="e.g. Sunday Morning Runners"
+            value={title}
+            onChangeText={setTitle}
+            returnKeyType="next"
+          />
+          <AppTextInput
+            label="Search Members"
+            placeholder="Type a name or username..."
+            value={query}
+            onChangeText={setQuery}
+            returnKeyType="search"
+          />
 
-        <Text style={styles.selectedCount}>{selectedIds.length} member(s) selected</Text>
+          <Text style={styles.selectedCount}>{selectedIds.length} member(s) selected</Text>
 
-        <FlatList
-          data={users}
-          keyExtractor={(u) => u.id}
-          renderItem={({ item }) => {
-            const active = selectedIds.includes(item.id);
-            return (
-              <TouchableOpacity style={styles.userRow} onPress={() => toggleUser(item.id)}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.userName}>{item.name}</Text>
-                  <Text style={styles.userHandle}>@{item.username}</Text>
-                </View>
-                <Ionicons
-                  name={active ? 'checkmark-circle' : 'ellipse-outline'}
-                  size={22}
-                  color={active ? theme.colors.primary : theme.colors.textMuted}
-                />
-              </TouchableOpacity>
-            );
+          <FlatList
+            data={users}
+            keyExtractor={(u) => u.id}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingBottom: 16 }}
+            renderItem={({ item }) => {
+              const active = selectedIds.includes(item.id);
+              return (
+                <TouchableOpacity style={styles.userRow} onPress={() => toggleUser(item.id)}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.userName}>{item.name}</Text>
+                    <Text style={styles.userHandle}>@{item.username}</Text>
+                  </View>
+                  <Ionicons
+                    name={active ? 'checkmark-circle' : 'ellipse-outline'}
+                    size={22}
+                    color={active ? theme.colors.primary : theme.colors.textMuted}
+                  />
+                </TouchableOpacity>
+              );
+            }}
+          />
+        </View>
+
+        <StickyActionBar
+          primaryButton={{
+            label: createMutation.isPending ? 'Creating...' : 'Create Group',
+            onPress: () => createMutation.mutate(),
+            disabled: !canSubmit,
+            isLoading: createMutation.isPending,
           }}
         />
-
-        <Button
-          title={createMutation.isPending ? 'Creating...' : 'Create Group'}
-          disabled={title.trim().length < 2 || selectedIds.length === 0 || createMutation.isPending}
-          onPress={() => createMutation.mutate()}
-        />
-      </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -109,8 +124,8 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16 },
   backBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: theme.colors.surface, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { color: theme.colors.text, fontSize: 18, fontWeight: '700' },
-  body: { flex: 1, padding: 16, gap: 10 },
-  selectedCount: { color: theme.colors.primary, fontSize: 12, fontWeight: '700' },
+  body: { flex: 1, paddingHorizontal: 16, paddingTop: 10, gap: 4 },
+  selectedCount: { color: theme.colors.primary, fontSize: 12, fontWeight: '700', marginBottom: 6 },
   userRow: { flexDirection: 'row', alignItems: 'center', padding: 12, backgroundColor: theme.colors.surface, borderRadius: 12, marginBottom: 8 },
   userName: { color: theme.colors.text, fontSize: 14, fontWeight: '700' },
   userHandle: { color: theme.colors.textMuted, fontSize: 12 },

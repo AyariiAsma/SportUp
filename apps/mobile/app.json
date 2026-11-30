@@ -23,6 +23,7 @@
     },
     "android": {
       "package": "com.souma1.sportup",
+      "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",

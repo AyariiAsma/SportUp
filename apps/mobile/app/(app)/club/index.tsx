@@ -47,9 +47,11 @@ export default function ClubsExploreScreen() {
         <TextInput
           style={styles.searchInput}
           placeholder="Search clubs by name or city..."
-          placeholderTextColor={theme.colors.textMuted}
+          placeholderTextColor="#94A3B8"
           value={search}
           onChangeText={setSearch}
+          maxFontSizeMultiplier={1.3}
+          returnKeyType="search"
         />
         {search.length > 0 && (
           <TouchableOpacity onPress={() => setSearch('')}>

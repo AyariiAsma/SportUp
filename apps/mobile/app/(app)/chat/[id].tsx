@@ -11,7 +11,9 @@ import {
   Platform,
   Image,
   Alert,
+  I18nManager,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FlashList } from '@shopify/flash-list';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -31,6 +33,7 @@ export default function ChatRoomScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
+  const insets = useSafeAreaInsets();
 
   const [text, setText] = useState('');
   const [wsConnected, setWsConnected] = useState(false);
@@ -221,7 +224,7 @@ export default function ChatRoomScreen() {
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={90}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 10 : 0}
       >
         {isLoading ? (
           <View style={styles.center}>
@@ -283,24 +286,39 @@ export default function ChatRoomScreen() {
           <Text style={styles.typingBar}>Someone is typing...</Text>
         )}
 
-        <View style={styles.inputRow}>
-          <TouchableOpacity onPress={handlePickImage} style={styles.attachBtn}>
+        <View style={[styles.inputRow, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+          <TouchableOpacity
+            onPress={handlePickImage}
+            style={styles.attachBtn}
+            accessibilityLabel="Attach photo"
+            accessibilityRole="button"
+          >
             <Ionicons name="image-outline" size={22} color={theme.colors.textSecondary} />
           </TouchableOpacity>
           <TextInput
-            style={styles.input}
+            style={[
+              styles.input,
+              { textAlign: I18nManager.isRTL ? 'right' : 'left' },
+            ]}
             placeholder="Write a message..."
-            placeholderTextColor={theme.colors.textMuted}
+            placeholderTextColor="#94A3B8"
             value={text}
             onChangeText={handleTextChange}
             multiline
+            maxFontSizeMultiplier={1.3}
           />
           <TouchableOpacity
-            style={[styles.sendBtn, !text.trim() && { opacity: 0.4 }]}
+            style={[styles.sendBtn, !text.trim() && styles.sendBtnDisabled]}
             disabled={!text.trim() || sendMutation.isPending}
             onPress={() => sendMutation.mutate({ text: text.trim() })}
+            accessibilityLabel="Send message"
+            accessibilityRole="button"
           >
-            <Ionicons name="send" size={18} color="#fff" />
+            {sendMutation.isPending ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <Ionicons name="send" size={18} color="#fff" />
+            )}
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
@@ -328,8 +346,48 @@ const styles = StyleSheet.create({
   typingBar: { color: theme.colors.textMuted, fontSize: 12, paddingHorizontal: 16, paddingBottom: 4 },
   loadOlderBtn: { alignSelf: 'center', padding: 8 },
   loadOlderText: { color: theme.colors.secondary, fontSize: 12, fontWeight: '600' },
-  inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, padding: 10, borderTopWidth: 1, borderTopColor: theme.colors.surface },
-  attachBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  input: { flex: 1, minHeight: 40, maxHeight: 100, backgroundColor: theme.colors.surface, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10, color: theme.colors.text, fontSize: 14 },
-  sendBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: theme.colors.primary, alignItems: 'center', justifyContent: 'center' },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    backgroundColor: '#1B263B',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.08)',
+  },
+  attachBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#202F48',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  input: {
+    flex: 1,
+    minHeight: 44,
+    maxHeight: 120,
+    backgroundColor: '#0D1B2A',
+    borderRadius: 22,
+    paddingHorizontal: 16,
+    paddingTop: Platform.OS === 'ios' ? 12 : 8,
+    paddingBottom: Platform.OS === 'ios' ? 12 : 8,
+    color: '#FFFFFF',
+    fontSize: 15,
+    borderWidth: 1,
+    borderColor: '#2E3A52',
+  },
+  sendBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: theme.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sendBtnDisabled: {
+    opacity: 0.4,
+    backgroundColor: '#3E4C5E',
+  },
 });

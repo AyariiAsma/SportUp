@@ -8,6 +8,8 @@ import {
   TouchableOpacity,
   Alert,
   Switch,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,7 +25,7 @@ import { theme } from '../../../src/theme';
 import { sportService } from '../../../src/services/sport.service';
 import { activityService } from '../../../src/services/activity.service';
 import { SportSwitcherChips } from '../../../src/components/common/SportSwitcherChips';
-import { TextInput } from '../../../src/components/common/TextInput';
+import { AppTextInput } from '../../../src/components/common/AppTextInput';
 import { Button } from '../../../src/components/common/Button';
 
 function mapConfigToActivityType(cfg: SportConfig): SportActivityType {
@@ -231,7 +233,11 @@ export default function MultiSportTrackScreen() {
         }}
       />
 
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.modeBanner}>
           <Ionicons name={selectedConfig.icon as any} size={22} color={selectedConfig.color} />
           <View style={{ flex: 1 }}>
@@ -280,7 +286,7 @@ export default function MultiSportTrackScreen() {
               )}
             </View>
 
-            <TextInput
+            <AppTextInput
               label="Session Title"
               placeholder={`${selectedConfig.name} Session`}
               value={title}
@@ -291,10 +297,10 @@ export default function MultiSportTrackScreen() {
               <>
                 <View style={styles.row}>
                   <View style={{ flex: 1 }}>
-                    <TextInput label="Laps" keyboardType="numeric" value={laps} onChangeText={setLaps} placeholder="40" />
+                    <AppTextInput label="Laps" keyboardType="numeric" value={laps} onChangeText={setLaps} placeholder="40" />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <TextInput label="Pool (m)" keyboardType="numeric" value={poolLengthM} onChangeText={setPoolLengthM} placeholder="25" />
+                    <AppTextInput label="Pool (m)" keyboardType="numeric" value={poolLengthM} onChangeText={setPoolLengthM} placeholder="25" />
                   </View>
                 </View>
                 <Text style={styles.fieldLabel}>Stroke</Text>
@@ -342,25 +348,25 @@ export default function MultiSportTrackScreen() {
 
         {selectedConfig.trackingMode === 'MANUAL_SCORE' && (
           <View style={styles.card}>
-            <TextInput
+            <AppTextInput
               label="Match Title"
               placeholder={`e.g. Evening ${selectedConfig.name}`}
               value={title}
               onChangeText={setTitle}
             />
-            <TextInput
+            <AppTextInput
               label="Final Score"
               placeholder={selectedConfig.id === 'tennis_padel' ? 'e.g. 6-4, 6-3' : 'e.g. 5 - 3'}
               value={score}
               onChangeText={setScore}
             />
-            <TextInput
+            <AppTextInput
               label="Opponents (optional)"
               placeholder="e.g. Club Lac Team"
               value={opponents}
               onChangeText={setOpponents}
             />
-            <TextInput
+            <AppTextInput
               label="Duration (minutes)"
               keyboardType="numeric"
               value={manualMinutes}
@@ -393,6 +399,7 @@ export default function MultiSportTrackScreen() {
           </View>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

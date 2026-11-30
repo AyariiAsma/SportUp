@@ -6,14 +6,16 @@ import {
   TouchableOpacity,
   ScrollView,
   Modal,
-  TextInput,
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useLiveRunTracking } from '../../../src/hooks/useLiveRunTracking';
 import { theme } from '../../../src/theme';
+import { AppTextInput } from '../../../src/components/common/AppTextInput';
 import { activityService } from '../../../src/services/activity.service';
 import {
   SportActivityType,
@@ -376,28 +378,29 @@ export default function LiveRunScreen() {
 
       {/* Save Workout Modal */}
       <Modal visible={showSaveModal} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={styles.modalSheet}>
             <Text style={styles.modalHeading}>Save Activity</Text>
             <Text style={styles.modalSubheading}>Review workout summary & details</Text>
 
-            <Text style={styles.inputLabel}>Title</Text>
-            <TextInput
-              style={styles.textInput}
+            <AppTextInput
+              label="Title"
               value={workoutTitle}
               onChangeText={setWorkoutTitle}
               placeholder="e.g. Sunny Afternoon Run"
-              placeholderTextColor={theme.colors.textMuted}
+              returnKeyType="next"
             />
 
-            <Text style={styles.inputLabel}>Notes</Text>
-            <TextInput
-              style={[styles.textInput, { height: 70, textAlignVertical: 'top' }]}
+            <AppTextInput
+              label="Notes"
               value={workoutNotes}
               onChangeText={setWorkoutNotes}
               placeholder="How did the workout feel? Shoes, terrain..."
-              placeholderTextColor={theme.colors.textMuted}
               multiline
+              maxHeight={100}
             />
 
             <Text style={styles.inputLabel}>Visibility</Text>
@@ -453,7 +456,7 @@ export default function LiveRunScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

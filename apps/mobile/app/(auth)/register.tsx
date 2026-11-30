@@ -1,11 +1,10 @@
-import { View, Text, StyleSheet, KeyboardAvoidingView, Platform, SafeAreaView, TouchableOpacity, Alert, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { registerSchema, type RegisterInput } from '@sportup/shared';
 import { theme } from '../../src/theme';
-import { Button } from '../../src/components/common/Button';
-import { TextInput } from '../../src/components/common/TextInput';
+import { AppTextInput, FormScreen, StickyActionBar } from '../../src/components/common';
 import { authService } from '../../src/services/auth.service';
 import { useState } from 'react';
 
@@ -34,122 +33,117 @@ export default function RegisterScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <KeyboardAvoidingView 
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.keyboardView}
-      >
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          <View style={styles.header}>
-            <Text style={styles.title}>Create Account</Text>
-            <Text style={styles.subtitle}>Join SportUp and get active today.</Text>
-          </View>
-
-          <View style={styles.form}>
-            <Controller
-              control={control}
-              name="name"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  label="Full Name"
-                  placeholder="John Doe"
-                  autoCapitalize="words"
-                  autoComplete="name"
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  value={value}
-                  error={errors.name?.message}
-                />
-              )}
-            />
-
-            <Controller
-              control={control}
-              name="username"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  label="Username"
-                  placeholder="johndoe"
-                  autoCapitalize="none"
-                  autoComplete="username"
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  value={value}
-                  error={errors.username?.message}
-                />
-              )}
-            />
-
-            <Controller
-              control={control}
-              name="email"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  label="Email"
-                  placeholder="john@example.com"
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoComplete="email"
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  value={value}
-                  error={errors.email?.message}
-                />
-              )}
-            />
-
-            <Controller
-              control={control}
-              name="password"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  label="Password"
-                  placeholder="••••••••"
-                  secureTextEntry
-                  autoComplete="new-password"
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  value={value}
-                  error={errors.password?.message}
-                />
-              )}
-            />
-
-            <Button
-              title="Sign Up"
-              onPress={handleSubmit(onSubmit)}
-              isLoading={isLoading}
-              style={styles.submitBtn}
-            />
-          </View>
-
-          <View style={styles.footer}>
+    <FormScreen
+      contentContainerStyle={styles.scrollContent}
+      footer={
+        <StickyActionBar
+          primaryButton={{
+            title: 'Sign Up',
+            onPress: handleSubmit(onSubmit),
+            isLoading,
+          }}
+        >
+          <View style={styles.footerRow}>
             <Text style={styles.footerText}>Already have an account? </Text>
             <TouchableOpacity onPress={() => router.replace('/(auth)/login')}>
               <Text style={styles.footerLink}>Log In</Text>
             </TouchableOpacity>
           </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+        </StickyActionBar>
+      }
+    >
+      <View style={styles.header}>
+        <Text style={styles.title} maxFontSizeMultiplier={1.3}>Create Account</Text>
+        <Text style={styles.subtitle} maxFontSizeMultiplier={1.3}>Join SportUp and get active today.</Text>
+      </View>
+
+      <View style={styles.form}>
+        <Controller
+          control={control}
+          name="name"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppTextInput
+              label="Full Name"
+              placeholder="John Doe"
+              autoCapitalize="words"
+              autoComplete="name"
+              returnKeyType="next"
+              onBlur={onBlur}
+              onChangeText={onChange}
+              value={value}
+              error={errors.name?.message}
+            />
+          )}
+        />
+
+        <Controller
+          control={control}
+          name="username"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppTextInput
+              label="Username"
+              placeholder="johndoe"
+              autoCapitalize="none"
+              autoComplete="username"
+              returnKeyType="next"
+              onBlur={onBlur}
+              onChangeText={onChange}
+              value={value}
+              error={errors.username?.message}
+            />
+          )}
+        />
+
+        <Controller
+          control={control}
+          name="email"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppTextInput
+              label="Email"
+              placeholder="john@example.com"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoComplete="email"
+              returnKeyType="next"
+              onBlur={onBlur}
+              onChangeText={onChange}
+              value={value}
+              error={errors.email?.message}
+            />
+          )}
+        />
+
+        <Controller
+          control={control}
+          name="password"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppTextInput
+              label="Password"
+              placeholder="••••••••"
+              secureTextEntry
+              autoComplete="new-password"
+              returnKeyType="done"
+              onSubmitEditing={handleSubmit(onSubmit)}
+              onBlur={onBlur}
+              onChangeText={onChange}
+              value={value}
+              error={errors.password?.message}
+            />
+          )}
+        />
+      </View>
+    </FormScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  keyboardView: {
-    flex: 1,
-  },
   scrollContent: {
-    flexGrow: 1,
-    padding: theme.spacing.xl,
-    justifyContent: 'center',
+    paddingHorizontal: theme.spacing.lg,
+    paddingTop: theme.spacing.xl,
+    paddingBottom: theme.spacing.lg,
   },
   header: {
-    marginBottom: theme.spacing.xl,
+    marginBottom: theme.spacing.lg,
   },
   title: {
     fontSize: theme.typography.size.xxl,
@@ -163,23 +157,23 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily.regular,
   },
   form: {
-    marginBottom: theme.spacing.xl,
+    marginBottom: theme.spacing.md,
   },
-  submitBtn: {
-    width: '100%',
-    marginTop: theme.spacing.md,
-  },
-  footer: {
+  footerRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
+    marginTop: theme.spacing.sm,
+    width: '100%',
   },
   footerText: {
     color: theme.colors.textSecondary,
     fontFamily: theme.typography.fontFamily.regular,
+    fontSize: theme.typography.size.sm,
   },
   footerLink: {
     color: theme.colors.primary,
     fontFamily: theme.typography.fontFamily.semiBold,
+    fontSize: theme.typography.size.sm,
   },
 });

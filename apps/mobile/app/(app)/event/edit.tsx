@@ -1,17 +1,17 @@
-import { View, Text, StyleSheet, ScrollView, SafeAreaView, TouchableOpacity, Alert, Platform, KeyboardAvoidingView } from 'react-native';
+import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, Alert, Platform } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { updateEventSchema, type UpdateEventInput, Difficulty } from '@sportup/shared';
 import { theme } from '../../../src/theme';
-import { Button } from '../../../src/components/common/Button';
-import { TextInput } from '../../../src/components/common/TextInput';
+import { AppTextInput, FormScreen, StickyActionBar } from '../../../src/components/common';
 import { eventService } from '../../../src/services/event.service';
 import { api } from '../../../src/services/api';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, useEffect } from 'react';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { AddressSelector } from '../../../src/components/common/AddressSelector';
+
 export default function EditEventScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -30,8 +30,6 @@ export default function EditEventScreen() {
   const { control, handleSubmit, formState: { errors }, setValue, watch, reset } = useForm<UpdateEventInput>({
     resolver: zodResolver(updateEventSchema),
   });
-
-  const watchDistanceKm = watch('distanceKm');
 
   useEffect(() => {
     if (event) {
@@ -55,7 +53,6 @@ export default function EditEventScreen() {
   }, [event]);
 
   const selectedDifficulty = watch('difficulty');
-
 
   const onSubmit = async (data: UpdateEventInput) => {
     try {
@@ -92,259 +89,275 @@ export default function EditEventScreen() {
     );
   }
 
-  return (
-    <SafeAreaView style={styles.container}>
-      {/* ── Wizard Progress Bar ── */}
-      <View style={styles.wizardProgress}>
-        <View style={[styles.progressStep, step >= 1 && styles.progressActive]}>
-          <Text style={styles.progressStepNum}>1</Text>
-          <Text style={styles.progressStepLabel}>Info</Text>
-        </View>
-        <View style={styles.progressLine} />
-        <View style={[styles.progressStep, step >= 2 && styles.progressActive]}>
-          <Text style={styles.progressStepNum}>2</Text>
-          <Text style={styles.progressStepLabel}>Location</Text>
-        </View>
+  const renderWizardHeader = () => (
+    <View style={styles.wizardProgress}>
+      <View style={[styles.progressStep, step >= 1 && styles.progressActive]}>
+        <Text style={styles.progressStepNum}>1</Text>
+        <Text style={styles.progressStepLabel}>Info</Text>
       </View>
+      <View style={styles.progressLine} />
+      <View style={[styles.progressStep, step >= 2 && styles.progressActive]}>
+        <Text style={styles.progressStepNum}>2</Text>
+        <Text style={styles.progressStepLabel}>Location</Text>
+      </View>
+    </View>
+  );
 
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      >
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        {step === 1 && (
-          <View>
-            <Text style={styles.pageTitle}>Edit Run Activity</Text>
+  return (
+    <FormScreen
+      header={renderWizardHeader()}
+      footer={
+        step === 1 ? (
+          <StickyActionBar
+            primaryButton={{
+              label: 'Continue to Location →',
+              onPress: () => setStep(2),
+            }}
+            secondaryButton={{
+              label: 'Cancel',
+              onPress: () => router.back(),
+              variant: 'ghost',
+            }}
+          />
+        ) : (
+          <StickyActionBar
+            primaryButton={{
+              label: 'Save Changes 💾',
+              onPress: handleSubmit(onSubmit),
+              isLoading,
+            }}
+            secondaryButton={{
+              label: '← Back',
+              onPress: () => setStep(1),
+              variant: 'ghost',
+            }}
+          />
+        )
+      }
+      contentContainerStyle={styles.scroll}
+    >
+      {step === 1 && (
+        <View>
+          <Text style={styles.pageTitle}>Edit Run Activity</Text>
 
-            <Text style={styles.sectionTitle}>Details</Text>
-            <Controller
-              control={control}
-              name="title"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  label="Event Title"
-                  placeholder="e.g. Sunday Morning Run"
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  value={value}
-                  error={errors.title?.message}
-                />
-              )}
-            />
+          <Text style={styles.sectionTitle}>Details</Text>
+          <Controller
+            control={control}
+            name="title"
+            render={({ field: { onChange, onBlur, value } }) => (
+              <AppTextInput
+                label="Event Title"
+                placeholder="e.g. Sunday Morning Run"
+                returnKeyType="next"
+                onBlur={onBlur}
+                onChangeText={onChange}
+                value={value}
+                error={errors.title?.message}
+              />
+            )}
+          />
 
-            <Controller
-              control={control}
-              name="description"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  label="Description"
-                  placeholder="Tell others what to expect..."
-                  multiline
-                  numberOfLines={4}
-                  style={{ minHeight: 100, textAlignVertical: 'top' }}
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  value={value}
-                  error={errors.description?.message}
-                />
-              )}
-            />
+          <Controller
+            control={control}
+            name="description"
+            render={({ field: { onChange, onBlur, value } }) => (
+              <AppTextInput
+                label="Description"
+                placeholder="Tell others what to expect..."
+                multiline
+                maxHeight={140}
+                onBlur={onBlur}
+                onChangeText={onChange}
+                value={value}
+                error={errors.description?.message}
+              />
+            )}
+          />
 
-            <View style={styles.row}>
-              <View style={styles.col}>
-                <Controller
-                  control={control}
-                  name="maxParticipants"
-                  render={({ field: { onChange, value } }) => (
-                    <TextInput
-                      label="Max People"
-                      keyboardType="numeric"
-                      onChangeText={(val) => onChange(parseInt(val) || 10)}
-                      value={value != null ? String(value) : ''}
-                      error={errors.maxParticipants?.message}
-                    />
-                  )}
-                />
-              </View>
-              <View style={styles.col}>
-                <Controller
-                  control={control}
-                  name="distanceKm"
-                  render={({ field: { onChange, value } }) => (
-                    <TextInput
-                      label="Distance (km)"
-                      keyboardType="numeric"
-                      onChangeText={(val) => {
-                        const parsed = parseFloat(val);
-                        onChange(isNaN(parsed) ? undefined : parsed);
-                      }}
-                      value={value != null ? String(value) : ''}
-                      error={errors.distanceKm?.message}
-                    />
-                  )}
-                />
-              </View>
+          <View style={styles.row}>
+            <View style={styles.col}>
+              <Controller
+                control={control}
+                name="maxParticipants"
+                render={({ field: { onChange, value } }) => (
+                  <AppTextInput
+                    label="Max People"
+                    keyboardType="numeric"
+                    onChangeText={(val) => onChange(parseInt(val, 10) || 10)}
+                    value={value != null ? String(value) : ''}
+                    error={errors.maxParticipants?.message}
+                  />
+                )}
+              />
             </View>
-
-            <Controller
-              control={control}
-              name="startAt"
-              render={({ field: { onChange, value } }) => {
-                const dateObj = pickedDate;
-                const dateLabel = dateObj.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-                const timeLabel = dateObj.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-                const dayLabel = dateObj.toLocaleDateString('en-GB', { weekday: 'long' });
-
-                const handleDateChange = (_: any, selected?: Date) => {
-                  setShowDatePicker(false);
-                  if (selected) {
-                    const updated = new Date(selected);
-                    updated.setHours(dateObj.getHours(), dateObj.getMinutes());
-                    setPickedDate(updated);
-                    onChange(updated.toISOString());
-                    if (Platform.OS === 'android') setShowTimePicker(true);
-                  }
-                };
-
-                const handleTimeChange = (_: any, selected?: Date) => {
-                  setShowTimePicker(false);
-                  if (selected) {
-                    const updated = new Date(dateObj);
-                    updated.setHours(selected.getHours(), selected.getMinutes());
-                    setPickedDate(updated);
-                    onChange(updated.toISOString());
-                  }
-                };
-
-                return (
-                  <>
-                    <Text style={styles.sectionLabel}>Date &amp; Time</Text>
-                    <View style={styles.dateTimeRow}>
-                      {/* Date selector */}
-                      <TouchableOpacity
-                        style={styles.dateTimeBtn}
-                        onPress={() => setShowDatePicker(true)}
-                        activeOpacity={0.75}
-                      >
-                        <Text style={styles.dateTimeIcon}>📅</Text>
-                        <Text style={styles.dateTimeSub}>Date</Text>
-                        <Text style={styles.dateTimeVal} numberOfLines={1} adjustsFontSizeToFit>{dateLabel}</Text>
-                        <Text style={styles.dateTimeSub2} numberOfLines={1}>{dayLabel}</Text>
-                      </TouchableOpacity>
-
-                      {/* Time selector */}
-                      <TouchableOpacity
-                        style={styles.dateTimeBtn}
-                        onPress={() => setShowTimePicker(true)}
-                        activeOpacity={0.75}
-                      >
-                        <Text style={styles.dateTimeIcon}>⏰</Text>
-                        <Text style={styles.dateTimeSub}>Time</Text>
-                        <Text style={styles.dateTimeVal}>{timeLabel}</Text>
-                      </TouchableOpacity>
-                    </View>
-
-                    {errors.startAt && <Text style={styles.errorText}>{errors.startAt.message}</Text>}
-
-                    {showDatePicker && (
-                      <DateTimePicker
-                        value={dateObj}
-                        mode="date"
-                        display={Platform.OS === 'ios' ? 'inline' : 'default'}
-                        minimumDate={new Date()}
-                        onChange={handleDateChange}
-                        themeVariant="dark"
-                      />
-                    )}
-                    {showTimePicker && (
-                      <DateTimePicker
-                        value={dateObj}
-                        mode="time"
-                        display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                        onChange={handleTimeChange}
-                        themeVariant="dark"
-                      />
-                    )}
-                  </>
-                );
-              }}
-            />
-
-            <Text style={styles.sectionTitle}>Difficulty</Text>
-            <View style={styles.difficultyRow}>
-              {([
-                { value: Difficulty.BEGINNER,     label: 'Beginner' },
-                { value: Difficulty.INTERMEDIATE, label: 'Medium'   },
-                { value: Difficulty.ADVANCED,     label: 'Advanced' },
-                { value: Difficulty.ELITE,        label: 'Elite'    },
-              ] as const).map(({ value, label }) => (
-                <TouchableOpacity
-                  key={value}
-                  style={[styles.difficultyBtn, selectedDifficulty === value && styles.difficultyBtnActive]}
-                  onPress={() => setValue('difficulty', value)}
-                >
-                  <Text style={[styles.difficultyText, selectedDifficulty === value && styles.difficultyTextActive]} numberOfLines={1}>
-                    {label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <Button title="Continue to Route Map →" onPress={() => setStep(2)} style={styles.submitBtn} />
-          </View>
-        )}
-
-        {step === 2 && (
-          <View>
-            <Text style={styles.pageTitle}>📍 Edit Location</Text>
-
-            <AddressSelector
-              region={watch('region')}
-              city={watch('city')}
-              locality={watch('locality')}
-              onChange={(region, city, locality) => {
-                setValue('region', region, { shouldValidate: true });
-                setValue('city', city, { shouldValidate: true });
-                setValue('locality', locality, { shouldValidate: true });
-              }}
-            />
-
-            <Controller
-              control={control}
-              name="locationName"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  label="Additional Details (Optional)"
-                  placeholder="e.g. Near the main entrance"
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  value={value}
-                  error={errors.locationName?.message}
-                />
-              )}
-            />
-
-            <View style={styles.row}>
-              <Button title="← Back" variant="ghost" onPress={() => setStep(1)} style={styles.flexBtn} />
-              <Button title="Save Changes 💾" onPress={handleSubmit(onSubmit)} isLoading={isLoading} style={[styles.flexBtn, { marginLeft: theme.spacing.sm }]} />
+            <View style={styles.col}>
+              <Controller
+                control={control}
+                name="distanceKm"
+                render={({ field: { onChange, value } }) => (
+                  <AppTextInput
+                    label="Distance (km)"
+                    keyboardType="numeric"
+                    onChangeText={(val) => {
+                      const parsed = parseFloat(val);
+                      onChange(isNaN(parsed) ? undefined : parsed);
+                    }}
+                    value={value != null ? String(value) : ''}
+                    error={errors.distanceKm?.message}
+                  />
+                )}
+              />
             </View>
           </View>
-        )}
-      </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+
+          <Controller
+            control={control}
+            name="startAt"
+            render={({ field: { onChange } }) => {
+              const dateObj = pickedDate;
+              const dateLabel = dateObj.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+              const timeLabel = dateObj.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+              const dayLabel = dateObj.toLocaleDateString('en-GB', { weekday: 'long' });
+
+              const handleDateChange = (_: any, selected?: Date) => {
+                setShowDatePicker(false);
+                if (selected) {
+                  const updated = new Date(selected);
+                  updated.setHours(dateObj.getHours(), dateObj.getMinutes());
+                  setPickedDate(updated);
+                  onChange(updated.toISOString());
+                  if (Platform.OS === 'android') setShowTimePicker(true);
+                }
+              };
+
+              const handleTimeChange = (_: any, selected?: Date) => {
+                setShowTimePicker(false);
+                if (selected) {
+                  const updated = new Date(dateObj);
+                  updated.setHours(selected.getHours(), selected.getMinutes());
+                  setPickedDate(updated);
+                  onChange(updated.toISOString());
+                }
+              };
+
+              return (
+                <>
+                  <Text style={styles.sectionLabel}>Date &amp; Time</Text>
+                  <View style={styles.dateTimeRow}>
+                    <TouchableOpacity
+                      style={styles.dateTimeBtn}
+                      onPress={() => setShowDatePicker(true)}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={styles.dateTimeIcon}>📅</Text>
+                      <Text style={styles.dateTimeSub}>Date</Text>
+                      <Text style={styles.dateTimeVal} numberOfLines={1} adjustsFontSizeToFit>{dateLabel}</Text>
+                      <Text style={styles.dateTimeSub2} numberOfLines={1}>{dayLabel}</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.dateTimeBtn}
+                      onPress={() => setShowTimePicker(true)}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={styles.dateTimeIcon}>⏰</Text>
+                      <Text style={styles.dateTimeSub}>Time</Text>
+                      <Text style={styles.dateTimeVal}>{timeLabel}</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {errors.startAt && <Text style={styles.errorText}>{errors.startAt.message}</Text>}
+
+                  {showDatePicker && (
+                    <DateTimePicker
+                      value={dateObj}
+                      mode="date"
+                      display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                      minimumDate={new Date()}
+                      onChange={handleDateChange}
+                      themeVariant="dark"
+                    />
+                  )}
+                  {showTimePicker && (
+                    <DateTimePicker
+                      value={dateObj}
+                      mode="time"
+                      display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                      onChange={handleTimeChange}
+                      themeVariant="dark"
+                    />
+                  )}
+                </>
+              );
+            }}
+          />
+
+          <Text style={styles.sectionTitle}>Difficulty</Text>
+          <View style={styles.difficultyRow}>
+            {([
+              { value: Difficulty.BEGINNER,     label: 'Beginner' },
+              { value: Difficulty.INTERMEDIATE, label: 'Medium'   },
+              { value: Difficulty.ADVANCED,     label: 'Advanced' },
+              { value: Difficulty.ELITE,        label: 'Elite'    },
+            ] as const).map(({ value, label }) => (
+              <TouchableOpacity
+                key={value}
+                style={[styles.difficultyBtn, selectedDifficulty === value && styles.difficultyBtnActive]}
+                onPress={() => setValue('difficulty', value)}
+              >
+                <Text style={[styles.difficultyText, selectedDifficulty === value && styles.difficultyTextActive]} numberOfLines={1}>
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+      )}
+
+      {step === 2 && (
+        <View>
+          <Text style={styles.pageTitle}>📍 Edit Location</Text>
+
+          <AddressSelector
+            region={watch('region')}
+            city={watch('city')}
+            locality={watch('locality')}
+            onChange={(region, city, locality) => {
+              setValue('region', region, { shouldValidate: true });
+              setValue('city', city, { shouldValidate: true });
+              setValue('locality', locality, { shouldValidate: true });
+            }}
+          />
+
+          <Controller
+            control={control}
+            name="locationName"
+            render={({ field: { onChange, onBlur, value } }) => (
+              <AppTextInput
+                label="Additional Details (Optional)"
+                placeholder="e.g. Near the main entrance"
+                onBlur={onBlur}
+                onChangeText={onChange}
+                value={value}
+                error={errors.locationName?.message}
+              />
+            )}
+          />
+        </View>
+      )}
+    </FormScreen>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.background },
-  wizardProgress: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingTop: Platform.OS === 'ios' ? 50 : 30, paddingBottom: theme.spacing.md, backgroundColor: theme.colors.surface, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.05)' },
+  wizardProgress: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingTop: 16, paddingBottom: theme.spacing.md, backgroundColor: theme.colors.surface, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.05)' },
   progressStep: { alignItems: 'center', opacity: 0.4 },
   progressActive: { opacity: 1 },
   progressStepNum: { width: 24, height: 24, borderRadius: 12, backgroundColor: theme.colors.primary, color: '#fff', textAlign: 'center', lineHeight: 24, fontWeight: 'bold', fontSize: 12 },
   progressStepLabel: { fontSize: 10, color: theme.colors.textSecondary, marginTop: 2, fontFamily: theme.typography.fontFamily.bold },
   progressLine: { width: 40, height: 2, backgroundColor: 'rgba(255,255,255,0.1)', marginHorizontal: theme.spacing.sm },
-  scroll: { padding: theme.spacing.xl, paddingBottom: 40 },
+  scroll: { padding: theme.spacing.xl, paddingBottom: 24 },
   pageTitle: { fontSize: theme.typography.size.xl, fontFamily: theme.typography.fontFamily.bold, color: theme.colors.text, marginBottom: theme.spacing.lg },
   sectionTitle: { fontSize: theme.typography.size.lg, fontFamily: theme.typography.fontFamily.semiBold, color: theme.colors.text, marginTop: theme.spacing.md, marginBottom: theme.spacing.sm },
   sectionLabel: { fontSize: theme.typography.size.sm, fontFamily: theme.typography.fontFamily.semiBold, color: theme.colors.textMuted, marginTop: theme.spacing.md, marginBottom: theme.spacing.sm, textTransform: 'uppercase', letterSpacing: 0.5 },
@@ -362,17 +375,4 @@ const styles = StyleSheet.create({
   difficultyBtnActive: { backgroundColor: 'rgba(255, 107, 53, 0.1)', borderColor: theme.colors.primary, borderWidth: 1 },
   difficultyText: { color: theme.colors.textMuted, fontFamily: theme.typography.fontFamily.medium, fontSize: 12, textAlign: 'center' },
   difficultyTextActive: { color: theme.colors.primary, fontFamily: theme.typography.fontFamily.bold },
-  submitBtn: { width: '100%', marginTop: theme.spacing.lg },
-  mapControlsRow: { flexDirection: 'row', backgroundColor: theme.colors.surface, borderRadius: theme.border.radius.md, padding: 4, marginBottom: theme.spacing.md },
-  controlTab: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: theme.border.radius.sm },
-  controlTabActive: { backgroundColor: theme.colors.primary },
-  controlTabText: { color: theme.colors.textMuted, fontFamily: theme.typography.fontFamily.bold, fontSize: 13 },
-  controlTabTextActive: { color: '#fff' },
-  mapBoxContainer: { height: 320, borderRadius: theme.border.radius.lg, overflow: 'hidden', backgroundColor: theme.colors.surfaceElevated, marginBottom: theme.spacing.md },
-  map: { width: '100%', height: '100%' },
-  routeStatsBox: { backgroundColor: 'rgba(255, 107, 53, 0.12)', borderRadius: theme.border.radius.md, padding: theme.spacing.md, alignItems: 'center', marginBottom: theme.spacing.md },
-  routeStatLabel: { color: theme.colors.textSecondary, fontSize: 12, fontFamily: theme.typography.fontFamily.bold, textTransform: 'uppercase', letterSpacing: 0.5 },
-  routeStatValue: { color: theme.colors.primary, fontSize: 28, fontFamily: theme.typography.fontFamily.bold, marginTop: 4 },
-  gpsRow: { flexDirection: 'row', marginBottom: theme.spacing.lg },
-  flexBtn: { flex: 1 },
 });

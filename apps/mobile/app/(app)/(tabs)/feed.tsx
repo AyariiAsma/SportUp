@@ -315,7 +315,8 @@ function PostCard({ post, currentUserId }: { post: Post; currentUserId: string }
             onChangeText={setEditText}
             multiline
             placeholder="Edit post..."
-            placeholderTextColor={theme.colors.textMuted}
+            placeholderTextColor="#94A3B8"
+            maxFontSizeMultiplier={1.3}
           />
           {editImageUri ? (
             <View style={styles.editImageContainer}>

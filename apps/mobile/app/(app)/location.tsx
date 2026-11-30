@@ -2,7 +2,7 @@ import { View, Text, StyleSheet, SafeAreaView, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { theme } from '../../src/theme';
-import { Button } from '../../src/components/common/Button';
+import { StickyActionBar } from '../../src/components/common';
 import { useLocationStore } from '../../src/stores/location.store';
 import { useState } from 'react';
 
@@ -48,7 +48,6 @@ export default function LocationScreen() {
   };
 
   const skipLocation = () => {
-    // Set a default fallback location (e.g., Paris or user's saved city)
     setLocation(48.8566, 2.3522, 'Paris (Default)');
     router.replace('/(app)/(tabs)/home');
   };
@@ -63,24 +62,20 @@ export default function LocationScreen() {
             Enable location services to discover sporting events, groups, and activities around you.
           </Text>
         </View>
-
-        <View style={styles.actions}>
-          <Button 
-            title="Use My Location" 
-            size="lg"
-            onPress={requestLocation}
-            isLoading={isLoading}
-            style={styles.btn}
-          />
-          <Button 
-            title="I'll enter a city later" 
-            variant="ghost"
-            size="lg"
-            onPress={skipLocation}
-            style={styles.btn}
-          />
-        </View>
       </View>
+
+      <StickyActionBar
+        primaryButton={{
+          label: 'Use My Location',
+          onPress: requestLocation,
+          isLoading,
+        }}
+        secondaryButton={{
+          label: "I'll enter a city later",
+          onPress: skipLocation,
+          variant: 'ghost',
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -118,13 +113,5 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily.regular,
     textAlign: 'center',
     lineHeight: 24,
-  },
-  actions: {
-    width: '100%',
-    paddingBottom: theme.spacing.xl,
-  },
-  btn: {
-    width: '100%',
-    marginBottom: theme.spacing.md,
   },
 });

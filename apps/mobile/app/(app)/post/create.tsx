@@ -1,20 +1,19 @@
 import {
   View, Text, StyleSheet, SafeAreaView, TouchableOpacity, Image, Alert,
-  KeyboardAvoidingView, Platform, ScrollView
+  ScrollView
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useForm, Controller } from 'react-hook-form';
 import { theme } from '../../../src/theme';
 import { Button } from '../../../src/components/common/Button';
-import { TextInput } from '../../../src/components/common/TextInput';
+import { AppTextInput, FormScreen, StickyActionBar } from '../../../src/components/common';
 import { postService, resolveMediaUrl } from '../../../src/services/post.service';
 import { mediaService } from '../../../src/services/media.service';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { UserTagInput } from '../../../src/components/common/UserTagInput';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { formatDistanceToNow } from 'date-fns';
 
 interface CreatePostForm {
   content: string;
@@ -94,16 +93,15 @@ export default function CreatePostScreen() {
   if (step === 'preview') {
     return (
       <SafeAreaView style={styles.container}>
-        <ScrollView contentContainerStyle={styles.scroll}>
-          {/* Preview Header */}
-          <View style={styles.header}>
-            <TouchableOpacity onPress={() => setStep('compose')}>
-              <Text style={styles.backLink}>← Edit</Text>
-            </TouchableOpacity>
-            <Text style={styles.title}>Preview Post</Text>
-            <View style={{ width: 50 }} />
-          </View>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => setStep('compose')}>
+            <Text style={styles.backLink}>← Edit</Text>
+          </TouchableOpacity>
+          <Text style={styles.title}>Preview Post</Text>
+          <View style={{ width: 50 }} />
+        </View>
 
+        <ScrollView contentContainerStyle={styles.scroll}>
           <Text style={styles.previewHint}>This is how your post will appear in the feed</Text>
 
           {/* Mock post card */}
@@ -130,110 +128,118 @@ export default function CreatePostScreen() {
               <Image source={{ uri: imageUri }} style={styles.previewImage} resizeMode="cover" />
             )}
 
+            {tags.length > 0 && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                {tags.map(t => (
+                  <View key={t.id} style={{ backgroundColor: 'rgba(255,107,53,0.15)', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 12 }}>
+                    <Text style={{ color: theme.colors.primary, fontSize: 12, fontWeight: '600' }}>@{t.username}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+
             <View style={styles.previewActionsRow}>
-              <Text style={styles.previewActionText}>🤍 0</Text>
+              <Text style={styles.previewActionText}>❤️ 0</Text>
               <Text style={styles.previewActionText}>💬 0</Text>
+              <Text style={styles.previewActionText}>🔗 Share</Text>
             </View>
           </View>
-
-          <Button
-            title="Publish Post 🚀"
-            onPress={handleSubmit(onSubmit)}
-            isLoading={isLoading}
-            style={styles.submitBtn}
-          />
-          <Button
-            title="Cancel"
-            variant="ghost"
-            onPress={() => router.back()}
-            style={styles.cancelBtn}
-          />
         </ScrollView>
+
+        <StickyActionBar
+          primaryButton={{
+            label: 'Publish Post 🚀',
+            onPress: handleSubmit(onSubmit),
+            isLoading,
+          }}
+          secondaryButton={{
+            label: '← Back to Edit',
+            onPress: () => setStep('compose'),
+            variant: 'ghost',
+          }}
+        />
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.keyboardView}
-      >
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          <View style={styles.header}>
-            <TouchableOpacity onPress={() => router.back()}>
-              <Text style={styles.backLink}>← Cancel</Text>
-            </TouchableOpacity>
-            <Text style={styles.title}>Create Post</Text>
-            <TouchableOpacity onPress={goToPreview}>
-              <Text style={styles.previewLink}>Preview →</Text>
-            </TouchableOpacity>
-          </View>
-
-          <Controller
-            control={control}
-            name="content"
-            render={({ field: { onChange, onBlur, value } }) => (
-              <TextInput
-                placeholder="Share your latest workout or running experience..."
-                multiline
-                numberOfLines={6}
-                style={styles.textArea}
-                onBlur={onBlur}
-                onChangeText={onChange}
-                value={value}
-                error={errors.content?.message}
-              />
-            )}
+    <FormScreen
+      header={
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()}>
+            <Text style={styles.backLink}>Cancel</Text>
+          </TouchableOpacity>
+          <Text style={styles.title}>New Post</Text>
+          <TouchableOpacity onPress={goToPreview}>
+            <Text style={styles.previewLink}>Preview</Text>
+          </TouchableOpacity>
+        </View>
+      }
+      footer={
+        <StickyActionBar
+          primaryButton={{
+            label: 'Preview Post →',
+            onPress: goToPreview,
+          }}
+          secondaryButton={{
+            label: 'Cancel',
+            onPress: () => router.back(),
+            variant: 'ghost',
+          }}
+        />
+      }
+      contentContainerStyle={styles.scroll}
+    >
+      <Controller
+        control={control}
+        name="content"
+        render={({ field: { onChange, onBlur, value } }) => (
+          <AppTextInput
+            label="What's on your mind?"
+            placeholder="Share your latest workout, route, or thoughts with the community..."
+            multiline
+            minHeight={100}
+            maxHeight={200}
+            onBlur={onBlur}
+            onChangeText={onChange}
+            value={value}
+            error={errors.content?.message}
           />
+        )}
+      />
 
-          <Text style={styles.sectionTitle}>Add Photo</Text>
+      <Text style={styles.sectionTitle}>Add Photo</Text>
+      {imageUri ? (
+        <View style={styles.imagePreviewContainer}>
+          <Image source={{ uri: imageUri }} style={styles.imagePreview} />
+          <TouchableOpacity onPress={() => setImageUri(null)} style={styles.removeImageBtn}>
+            <Text style={styles.removeText}>✕ Remove</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <TouchableOpacity style={styles.uploadBox} onPress={pickImage}>
+          <Text style={styles.uploadIcon}>📷</Text>
+          <Text style={styles.uploadText}>Select Photo</Text>
+          <Text style={styles.uploadHint}>JPEG, PNG, WebP supported</Text>
+        </TouchableOpacity>
+      )}
 
-          {imageUri ? (
-            <View style={styles.imagePreviewContainer}>
-              <Image source={{ uri: imageUri }} style={styles.imagePreview} />
-              <TouchableOpacity style={styles.removeImageBtn} onPress={() => setImageUri(null)}>
-                <Text style={styles.removeText}>✕ Remove</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <TouchableOpacity style={styles.uploadBox} onPress={pickImage}>
-              <Text style={styles.uploadIcon}>📷</Text>
-              <Text style={styles.uploadText}>Select Photo</Text>
-              <Text style={styles.uploadHint}>JPEG, PNG, WebP supported</Text>
-            </TouchableOpacity>
-          )}
-
-          <Text style={styles.sectionTitle}>Tag People</Text>
-          <UserTagInput tags={tags} onTagsChange={setTags} />
-
-          <Button
-            title="Preview Post →"
-            onPress={goToPreview}
-            style={styles.submitBtn}
-          />
-          <Button
-            title="Cancel"
-            variant="ghost"
-            onPress={() => router.back()}
-            style={styles.cancelBtn}
-          />
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+      <Text style={styles.sectionTitle}>Tag People</Text>
+      <UserTagInput tags={tags} onTagsChange={setTags} />
+    </FormScreen>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.background },
-  keyboardView: { flex: 1 },
-  scroll: { padding: theme.spacing.xl },
+  scroll: { padding: theme.spacing.xl, paddingBottom: 24 },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: theme.spacing.xl,
-    marginTop: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.xl,
+    paddingTop: theme.spacing.md,
+    paddingBottom: theme.spacing.sm,
   },
   backLink: {
     color: theme.colors.textMuted,
@@ -288,7 +294,6 @@ const styles = StyleSheet.create({
   previewImage: { width: '100%', height: 200, borderRadius: theme.border.radius.md, marginBottom: theme.spacing.sm },
   previewActionsRow: { flexDirection: 'row', gap: theme.spacing.xl, paddingTop: theme.spacing.sm, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.05)' },
   previewActionText: { color: theme.colors.textMuted, fontFamily: theme.typography.fontFamily.medium, fontSize: theme.typography.size.sm },
-  textArea: { minHeight: 120, textAlignVertical: 'top' },
   sectionTitle: {
     fontSize: theme.typography.size.md,
     fontFamily: theme.typography.fontFamily.bold,
@@ -309,6 +314,4 @@ const styles = StyleSheet.create({
   imagePreview: { width: '100%', height: 200, borderRadius: theme.border.radius.lg, marginBottom: theme.spacing.sm },
   removeImageBtn: { paddingVertical: theme.spacing.xs },
   removeText: { color: theme.colors.error, fontFamily: theme.typography.fontFamily.medium },
-  submitBtn: { width: '100%', marginTop: theme.spacing.lg },
-  cancelBtn: { width: '100%', marginTop: theme.spacing.sm },
 });

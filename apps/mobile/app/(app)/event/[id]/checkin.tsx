@@ -7,6 +7,8 @@ import {
   ActivityIndicator,
   TextInput,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -66,37 +68,43 @@ export default function EventCheckinScreen() {
           </View>
         ) : (
           /* Participant View: Enter Token */
-          <View style={styles.participantCard}>
-            <View style={styles.iconWrap}>
-              <Ionicons name="qr-code-outline" size={48} color={theme.colors.primary} />
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={{ width: '100%' }}
+          >
+            <View style={styles.participantCard}>
+              <View style={styles.iconWrap}>
+                <Ionicons name="qr-code-outline" size={48} color={theme.colors.primary} />
+              </View>
+              <Text style={styles.runnerTitle}>Check In to Event</Text>
+              <Text style={styles.runnerSubtitle}>
+                Enter the 8-character check-in code provided by the run organizer:
+              </Text>
+
+              <TextInput
+                style={styles.codeInput}
+                placeholder="e.g. A1B2C3D4"
+                placeholderTextColor="#94A3B8"
+                value={inputCode}
+                onChangeText={(t) => setInputCode(t.toUpperCase())}
+                autoCapitalize="characters"
+                maxLength={16}
+                maxFontSizeMultiplier={1.3}
+              />
+
+              <TouchableOpacity
+                style={[styles.submitBtn, !inputCode.trim() && { opacity: 0.5 }]}
+                disabled={!inputCode.trim() || checkinPending}
+                onPress={() => doCheckin(inputCode.trim())}
+              >
+                {checkinPending ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={styles.submitBtnText}>Confirm Attendance (+25 pts)</Text>
+                )}
+              </TouchableOpacity>
             </View>
-            <Text style={styles.runnerTitle}>Check In to Event</Text>
-            <Text style={styles.runnerSubtitle}>
-              Enter the 8-character check-in code provided by the run organizer:
-            </Text>
-
-            <TextInput
-              style={styles.codeInput}
-              placeholder="e.g. A1B2C3D4"
-              placeholderTextColor={theme.colors.textMuted}
-              value={inputCode}
-              onChangeText={(t) => setInputCode(t.toUpperCase())}
-              autoCapitalize="characters"
-              maxLength={16}
-            />
-
-            <TouchableOpacity
-              style={[styles.submitBtn, !inputCode.trim() && { opacity: 0.5 }]}
-              disabled={!inputCode.trim() || checkinPending}
-              onPress={() => doCheckin(inputCode.trim())}
-            >
-              {checkinPending ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <Text style={styles.submitBtnText}>Confirm Attendance (+25 pts)</Text>
-              )}
-            </TouchableOpacity>
-          </View>
+          </KeyboardAvoidingView>
         )}
       </View>
     </SafeAreaView>

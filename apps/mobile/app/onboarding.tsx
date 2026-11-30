@@ -2,7 +2,7 @@ import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView } fr
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { theme } from '../src/theme';
-import { Button } from '../src/components/common/Button';
+import { StickyActionBar } from '../src/components/common';
 import { RunningLevel } from '@sportup/shared';
 import { api } from '../src/services/api';
 import { useOnboardingStore } from '../src/stores/onboarding.store';
@@ -113,16 +113,16 @@ export default function OnboardingScreen() {
             );
           })}
         </View>
-
-        <Button
-          title="Let's Go! 🏃"
-          size="lg"
-          onPress={handleContinue}
-          isLoading={isLoading}
-          disabled={!selected}
-          style={styles.ctaBtn}
-        />
       </ScrollView>
+
+      <StickyActionBar
+        primaryButton={{
+          label: "Let's Go! 🏃",
+          onPress: handleContinue,
+          isLoading,
+          disabled: !selected,
+        }}
+      />
     </SafeAreaView>
   );
 }

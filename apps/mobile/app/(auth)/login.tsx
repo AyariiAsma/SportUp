@@ -1,11 +1,10 @@
-import { View, Text, StyleSheet, KeyboardAvoidingView, Platform, SafeAreaView, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { loginSchema, type LoginInput } from '@sportup/shared';
 import { theme } from '../../src/theme';
-import { Button } from '../../src/components/common/Button';
-import { TextInput } from '../../src/components/common/TextInput';
+import { AppTextInput, FormScreen, StickyActionBar } from '../../src/components/common';
 import { authService } from '../../src/services/auth.service';
 import { useState } from 'react';
 
@@ -34,84 +33,82 @@ export default function LoginScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <KeyboardAvoidingView 
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.keyboardView}
-      >
-        <View style={styles.header}>
-          <Text style={styles.title}>Welcome back</Text>
-          <Text style={styles.subtitle}>Enter your details to sign in.</Text>
-        </View>
+    <FormScreen
+      contentContainerStyle={styles.scrollContent}
+      footer={
+        <StickyActionBar
+          primaryButton={{
+            title: 'Log In',
+            onPress: handleSubmit(onSubmit),
+            isLoading,
+          }}
+        >
+          <View style={styles.footerRow}>
+            <Text style={styles.footerText}>Don't have an account? </Text>
+            <TouchableOpacity onPress={() => router.replace('/(auth)/register')}>
+              <Text style={styles.footerLink}>Sign Up</Text>
+            </TouchableOpacity>
+          </View>
+        </StickyActionBar>
+      }
+    >
+      <View style={styles.header}>
+        <Text style={styles.title} maxFontSizeMultiplier={1.3}>Welcome back</Text>
+        <Text style={styles.subtitle} maxFontSizeMultiplier={1.3}>Enter your details to sign in.</Text>
+      </View>
 
-        <View style={styles.form}>
-          <Controller
-            control={control}
-            name="email"
-            render={({ field: { onChange, onBlur, value } }) => (
-              <TextInput
-                label="Email"
-                placeholder="john@example.com"
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoComplete="email"
-                onBlur={onBlur}
-                onChangeText={onChange}
-                value={value}
-                error={errors.email?.message}
-              />
-            )}
-          />
+      <View style={styles.form}>
+        <Controller
+          control={control}
+          name="email"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppTextInput
+              label="Email"
+              placeholder="john@example.com"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoComplete="email"
+              returnKeyType="next"
+              onBlur={onBlur}
+              onChangeText={onChange}
+              value={value}
+              error={errors.email?.message}
+            />
+          )}
+        />
 
-          <Controller
-            control={control}
-            name="password"
-            render={({ field: { onChange, onBlur, value } }) => (
-              <TextInput
-                label="Password"
-                placeholder="••••••••"
-                secureTextEntry
-                autoComplete="password"
-                onBlur={onBlur}
-                onChangeText={onChange}
-                value={value}
-                error={errors.password?.message}
-              />
-            )}
-          />
+        <Controller
+          control={control}
+          name="password"
+          render={({ field: { onChange, onBlur, value } }) => (
+            <AppTextInput
+              label="Password"
+              placeholder="••••••••"
+              secureTextEntry
+              autoComplete="password"
+              returnKeyType="done"
+              onSubmitEditing={handleSubmit(onSubmit)}
+              onBlur={onBlur}
+              onChangeText={onChange}
+              value={value}
+              error={errors.password?.message}
+            />
+          )}
+        />
 
-          <TouchableOpacity style={styles.forgotPassword}>
-            <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
-          </TouchableOpacity>
-
-          <Button
-            title="Log In"
-            onPress={handleSubmit(onSubmit)}
-            isLoading={isLoading}
-            style={styles.submitBtn}
-          />
-        </View>
-
-        <View style={styles.footer}>
-          <Text style={styles.footerText}>Don't have an account? </Text>
-          <TouchableOpacity onPress={() => router.replace('/(auth)/register')}>
-            <Text style={styles.footerLink}>Sign Up</Text>
-          </TouchableOpacity>
-        </View>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+        <TouchableOpacity style={styles.forgotPassword}>
+          <Text style={styles.forgotPasswordText} maxFontSizeMultiplier={1.3}>Forgot Password?</Text>
+        </TouchableOpacity>
+      </View>
+    </FormScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  keyboardView: {
-    flex: 1,
-    padding: theme.spacing.xl,
-    justifyContent: 'center',
+  scrollContent: {
+    paddingHorizontal: theme.spacing.lg,
+    paddingTop: theme.spacing.xl,
+    paddingBottom: theme.spacing.lg,
   },
   header: {
     marginBottom: theme.spacing.xl,
@@ -128,31 +125,33 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily.regular,
   },
   form: {
-    marginBottom: theme.spacing.xl,
+    marginBottom: theme.spacing.md,
   },
   forgotPassword: {
     alignSelf: 'flex-end',
-    marginBottom: theme.spacing.xl,
+    marginTop: theme.spacing.xs,
+    marginBottom: theme.spacing.md,
   },
   forgotPasswordText: {
     color: theme.colors.primary,
     fontFamily: theme.typography.fontFamily.medium,
     fontSize: theme.typography.size.sm,
   },
-  submitBtn: {
-    width: '100%',
-  },
-  footer: {
+  footerRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
+    marginTop: theme.spacing.sm,
+    width: '100%',
   },
   footerText: {
     color: theme.colors.textSecondary,
     fontFamily: theme.typography.fontFamily.regular,
+    fontSize: theme.typography.size.sm,
   },
   footerLink: {
     color: theme.colors.primary,
     fontFamily: theme.typography.fontFamily.semiBold,
+    fontSize: theme.typography.size.sm,
   },
 });
