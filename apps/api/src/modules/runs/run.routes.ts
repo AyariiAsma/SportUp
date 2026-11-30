@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma/client';
+import { enqueueFollowerNotifications } from '../../lib/jobs';
 import {
   syncActivitySchema,
   activityQuerySchema,
@@ -82,7 +83,10 @@ export async function runRoutes(app: FastifyInstance) {
         data: {
           clientSessionId: body.clientSessionId,
           title: body.title || 'Workout',
+          sportId: body.sportId ?? null,
           sportType: body.sportType as any,
+          trackingMode: body.trackingMode,
+          metadata: (body.metadata ?? undefined) as any,
           visibility: body.visibility as any,
           status: body.status as any,
           userId,
@@ -217,23 +221,35 @@ export async function runRoutes(app: FastifyInstance) {
         await prisma.post.create({
           data: {
             authorId: userId,
+            sportId: body.sportId ?? null,
             runSessionId: runSession.id,
             category: 'ACHIEVEMENT',
             content: body.title || 'Completed an activity',
             activityCardData: {
               title: body.title,
               sportType: body.sportType,
+              trackingMode: body.trackingMode,
               distanceKm,
               durationSec,
               avgPaceSec: Math.round(body.avgPaceSec),
+              avgSpeedKmh,
               elevationGainM: body.elevationGainM,
               calories: body.calories,
-            },
+              metadata: body.metadata,
+            } as any,
           },
         });
       } catch (err) {
         app.log.warn({ err }, 'Auto-post feed error');
       }
+
+      enqueueFollowerNotifications({
+        actorId: userId,
+        type: 'NEW_FOLLOWER_ACTIVITY',
+        title: 'New Activity Completed',
+        body: `${body.title || 'Completed a workout'}`,
+        data: { runSessionId: runSession.id, userId },
+      });
     }
 
     // ─── Update User Challenge Progress ──────────────────────

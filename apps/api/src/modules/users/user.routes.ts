@@ -135,10 +135,15 @@ export async function userRoutes(app: FastifyInstance) {
       }
     }
 
-    const data: Record<string, unknown> = { ...body };
+    const { preferredSportIds, ...restBody } = body;
+    const data: Record<string, unknown> = { ...restBody };
     const rawAvatar = (request.body as any)?.avatar;
     if (rawAvatar !== undefined) {
       data.avatar = rawAvatar;
+    }
+
+    if (preferredSportIds) {
+      data.preferredSports = preferredSportIds;
     }
 
     if (body.runningLevel) {
@@ -147,6 +152,20 @@ export async function userRoutes(app: FastifyInstance) {
     }
 
     await prisma.user.update({ where: { id }, data });
+
+    if (preferredSportIds) {
+      await prisma.$transaction([
+        prisma.userPreferredSport.deleteMany({ where: { userId: id } }),
+        ...(preferredSportIds.length > 0
+          ? [
+              prisma.userPreferredSport.createMany({
+                data: preferredSportIds.map((sportId) => ({ userId: id, sportId })),
+                skipDuplicates: true,
+              }),
+            ]
+          : []),
+      ]);
+    }
 
     const profile = await buildUserProfile(id, id);
     return reply.send({ success: true, data: profile });

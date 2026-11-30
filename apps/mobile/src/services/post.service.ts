@@ -63,8 +63,14 @@ export function resolveMediaUrl(url: string): string {
 }
 
 export const postService = {
-  async getFeed(page = 1, limit = 20): Promise<{ posts: Post[]; total: number; totalPages: number }> {
-    const response = await api.get<ApiResponse<Post[]>>('/posts', { params: { page, limit } });
+  async getFeed(
+    page = 1,
+    limit = 20,
+    sportId?: string | null
+  ): Promise<{ posts: Post[]; total: number; totalPages: number }> {
+    const response = await api.get<ApiResponse<Post[]>>('/posts', {
+      params: { page, limit, ...(sportId ? { sportId } : {}) },
+    });
     const data = response.data as any;
     return {
       posts: data.data || [],
@@ -73,8 +79,18 @@ export const postService = {
     };
   },
 
-  async createPost(content: string, mediaIds?: string[], tags?: string[]): Promise<Post> {
-    const response = await api.post<ApiResponse<Post>>('/posts', { content, mediaIds, tags });
+  async createPost(
+    content: string,
+    mediaIds?: string[],
+    tags?: string[],
+    sportId?: string
+  ): Promise<Post> {
+    const response = await api.post<ApiResponse<Post>>('/posts', {
+      content,
+      mediaIds,
+      tags,
+      ...(sportId ? { sportId } : {}),
+    });
     return response.data.data;
   },
 
@@ -115,5 +131,12 @@ export const postService = {
 
   async deleteComment(postId: string, commentId: string): Promise<void> {
     await api.delete(`/posts/${postId}/comments/${commentId}`);
+  },
+
+  async toggleCommentLike(postId: string, commentId: string): Promise<{ liked: boolean }> {
+    const res = await api.post<ApiResponse<{ liked: boolean }>>(
+      `/posts/${postId}/comments/${commentId}/like`
+    );
+    return res.data.data;
   },
 };

@@ -36,15 +36,17 @@ export type ActivitySplit = z.infer<typeof activitySplitSchema>;
 export const syncActivitySchema = z.object({
   clientSessionId: z.string().uuid().optional(),
   title: z.string().min(1).max(200).optional(),
+  sportId: z.string().optional(),
   sportType: z.nativeEnum(SportActivityType).default(SportActivityType.RUN),
+  trackingMode: z.enum(['GPS', 'TIMER', 'MANUAL_SCORE']).default('GPS'),
   visibility: z.nativeEnum(ActivityVisibility).default(ActivityVisibility.PUBLIC),
   status: z.nativeEnum(ActivityStatus).default(ActivityStatus.COMPLETED),
   eventId: z.string().nullable().optional(),
 
-  distanceKm: z.number().min(0),
+  distanceKm: z.number().min(0).default(0),
   durationSec: z.number().int().min(0),
   movingDurationSec: z.number().int().min(0).optional(),
-  avgPaceSec: z.number().min(0),
+  avgPaceSec: z.number().min(0).default(0),
   avgSpeedKmh: z.number().min(0).optional(),
   maxSpeedKmh: z.number().min(0).optional(),
 
@@ -56,17 +58,18 @@ export const syncActivitySchema = z.object({
   maxHeartRate: z.number().int().min(30).max(250).nullable().optional(),
   avgCadence: z.number().int().min(0).max(300).nullable().optional(),
 
-  route: z.array(locationPointSchema),
-  splits: z.array(activitySplitSchema),
+  route: z.array(locationPointSchema).default([]),
+  splits: z.array(activitySplitSchema).default([]),
 
   startTime: z.string(), // ISO string
   endTime: z.string(),   // ISO string
   isManual: z.boolean().default(false),
   sourceDevice: z.string().max(100).default('SportUp Mobile'),
   notes: z.string().max(2000).nullable().optional(),
+  metadata: z.record(z.unknown()).optional(),
 });
 
-export type SyncActivityInput = z.infer<typeof syncActivitySchema>;
+export type SyncActivityInput = z.input<typeof syncActivitySchema>;
 
 // ─── Query Activities ────────────────────────────────────
 

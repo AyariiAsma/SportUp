@@ -14,6 +14,8 @@ import { formatDistanceToNow, differenceInHours } from 'date-fns';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { useState } from 'react';
 import { MentionTextInput, CommentText } from '../../../src/components/common/MentionTextInput';
+import { SportSwitcherChips } from '../../../src/components/common/SportSwitcherChips';
+import { sportService } from '../../../src/services/sport.service';
 import { Ionicons } from '@expo/vector-icons';
 
 function CommentItem({
@@ -459,10 +461,16 @@ export default function FeedScreen() {
   const router = useRouter();
   const { user } = useAuthStore();
   const queryClient = useQueryClient();
+  const [selectedSportId, setSelectedSportId] = useState<string | null>(null);
+
+  const { data: sports = [] } = useQuery({
+    queryKey: ['sports'],
+    queryFn: () => sportService.getSports(),
+  });
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['feed'],
-    queryFn: () => postService.getFeed(),
+    queryKey: ['feed', selectedSportId],
+    queryFn: () => postService.getFeed(1, 20, selectedSportId),
   });
 
   const posts = data?.posts || [];
@@ -477,6 +485,12 @@ export default function FeedScreen() {
         <View style={styles.header}>
           <Text style={styles.title}>Community Feed</Text>
         </View>
+
+        <SportSwitcherChips
+          selectedSportId={selectedSportId}
+          sports={sports}
+          onSelect={(sportId) => setSelectedSportId(sportId)}
+        />
 
         {isLoading ? (
           <View style={styles.center}>

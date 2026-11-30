@@ -369,6 +369,16 @@ npx eas-cli build --platform android --profile production
 
 ---
 
+## Multi-Sport, Partner Finder, Tracking & Messaging Notes
+
+- **Config-driven Sports (`packages/shared/src/config/sports.ts`):** `Running`, `Cycling`, `Hiking`, `Football`, `Basketball`, `Tennis / Padel`, `Swimming`, and `Yoga / Fitness` are defined via `SPORT_REGISTRY` (`trackingMode`, `metrics`, `eventExtraFields`, `partnerFields`, `filters`). Adding a new sport requires only a new registry entry + seed run.
+- **Partner Finder (`/api/v1/partners`):** Browse nearby/filtered partner requests, view match suggestions (`scorePartnerMatch`), send `"I'm in!"`, and accept/decline to open a direct chat.
+- **Per-Sport Tracking (`/(app)/track`):** `GPS` mode for Running/Cycling/Hiking, `TIMER` mode for Swimming & Yoga/Fitness, and `MANUAL_SCORE` mode for Football, Basketball & Tennis/Padel.
+- **Real-time Messaging (`/api/v1/chat` & `/api/v1/chat/ws`):** WebSocket with JWT auth + automatic 4-second REST polling fallback, cursor pagination, direct chat deduplication, group chats, auto-created event chats, unread counts, read receipts, typing indicator, and block/report support.
+- **Render Free-Tier Limitation:** In `render.yaml`, the API uses Render's `free` plan, which spins down after 15 minutes of inactivity. Spin-down drops active WebSocket connections and causes ~30–50s cold starts on the next request. **Mitigation:** The mobile chat room automatically falls back to 4s REST polling when the WebSocket disconnects; for production real-time SLAs, upgrade `plan: free` to `starter` (always-on) and add Redis Pub/Sub if scaling horizontally.
+
+---
+
 
 
 Pull requests are welcome! For major feature changes, please open an issue first.

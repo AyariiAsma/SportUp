@@ -58,5 +58,22 @@
     "account": "Account",
     "signOut": "Sign Out",
     "deleteAccount": "Delete Account"
+  },
+  "partners": {
+    "title": "Find Partners",
+    "create": "Find a Training Partner",
+    "imIn": "I'm in!",
+    "suggested": "Suggested Matches"
+  },
+  "track": {
+    "title": "Track Activity",
+    "startGps": "Start GPS Tracker",
+    "finishSave": "Finish & Save Session"
+  },
+  "chat": {
+    "title": "Messages",
+    "newGroup": "New Group Chat",
+    "placeholder": "Write a message...",
+    "typing": "Someone is typing..."
   }
 }

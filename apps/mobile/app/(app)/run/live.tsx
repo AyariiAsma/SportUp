@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -33,7 +33,11 @@ const SPORT_OPTIONS = [
 
 export default function LiveRunScreen() {
   const router = useRouter();
-  const { eventId, eventTitle } = useLocalSearchParams<{ eventId?: string; eventTitle?: string }>();
+  const { eventId, eventTitle, sportType: paramSportType } = useLocalSearchParams<{
+    eventId?: string;
+    eventTitle?: string;
+    sportType?: SportActivityType;
+  }>();
 
   const {
     trackingStatus,
@@ -65,6 +69,12 @@ export default function LiveRunScreen() {
     restoreCrashedSession,
     dismissCrashedSession,
   } = useLiveRunTracking();
+
+  useEffect(() => {
+    if (paramSportType && trackingStatus === 'IDLE') {
+      setSportType(paramSportType);
+    }
+  }, [paramSportType, trackingStatus]);
 
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [workoutTitle, setWorkoutTitle] = useState('');

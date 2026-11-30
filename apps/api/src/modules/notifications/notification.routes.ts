@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma/client';
+import { notificationSettingsSchema, registerPushTokenSchema } from '@sportup/shared';
 
 export async function notificationRoutes(app: FastifyInstance) {
   // ─── List Notifications ────────────────────────────────
@@ -70,4 +71,43 @@ export async function notificationRoutes(app: FastifyInstance) {
 
   app.patch('/read-all', { preHandler: [app.authenticate] }, markAllReadHandler);
   app.post('/read-all', { preHandler: [app.authenticate] }, markAllReadHandler);
+
+  // ─── Register Expo Push Token ──────────────────────────
+  app.post('/push-token', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const body = registerPushTokenSchema.parse(request.body);
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: { expoPushToken: body.token },
+    });
+
+    return reply.send({ success: true });
+  });
+
+  // ─── Per-Category Notification Settings ────────────────
+  app.get('/settings', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+
+    const settings = await prisma.userSettings.upsert({
+      where: { userId },
+      create: { userId },
+      update: {},
+    });
+
+    return reply.send({ success: true, data: settings });
+  });
+
+  app.patch('/settings', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const body = notificationSettingsSchema.parse(request.body);
+
+    const updated = await prisma.userSettings.upsert({
+      where: { userId },
+      create: { userId, ...body },
+      update: body,
+    });
+
+    return reply.send({ success: true, data: updated });
+  });
 }

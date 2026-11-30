@@ -1,13 +1,22 @@
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma/client';
-import { createPostSchema, updatePostSchema, createCommentSchema } from '@sportup/shared';
+import {
+  createPostSchema,
+  updatePostSchema,
+  createCommentSchema,
+  postQuerySchema,
+  extractMentions,
+} from '@sportup/shared';
+import { enqueueFollowerNotifications } from '../../lib/jobs';
+import { sendExpoPushBatch } from '../../lib/push';
 
 export async function postRoutes(app: FastifyInstance) {
   // ─── Feed ──────────────────────────────────────────────
 
   app.get('/', async (request, reply) => {
-    const { page = '1', limit = '20' } = request.query as { page?: string; limit?: string };
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const query = postQuerySchema.parse(request.query);
+    const { page, limit, sportId } = query;
+    const skip = (page - 1) * limit;
 
     let currentUserId: string | null = null;
     try {
@@ -17,15 +26,25 @@ export async function postRoutes(app: FastifyInstance) {
       // Not authenticated
     }
 
+    const where: any = { isPublic: true };
+    if (sportId) where.sportId = sportId;
+
     const [posts, total] = await Promise.all([
       prisma.post.findMany({
-        where: { isPublic: true },
+        where,
         skip,
-        take: parseInt(limit),
+        take: limit,
         orderBy: { createdAt: 'desc' },
         include: {
           author: {
             select: { id: true, name: true, username: true, avatar: true },
+          },
+          sport: true,
+          event: {
+            select: { id: true, title: true, startAt: true, locationName: true, sport: true },
+          },
+          runSession: {
+            select: { id: true, title: true, distanceKm: true, durationSec: true, sportType: true, metadata: true },
           },
           media: true,
           _count: { select: { likes: true, comments: true } },
@@ -36,7 +55,7 @@ export async function postRoutes(app: FastifyInstance) {
           },
         },
       }),
-      prisma.post.count({ where: { isPublic: true } }),
+      prisma.post.count({ where }),
     ]);
 
     // Check if current user liked each post
@@ -62,10 +81,10 @@ export async function postRoutes(app: FastifyInstance) {
         _count: undefined,
       })),
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total,
-        totalPages: Math.ceil(total / parseInt(limit)),
+        totalPages: Math.ceil(total / limit),
       },
     });
   });
@@ -88,6 +107,8 @@ export async function postRoutes(app: FastifyInstance) {
         authorId,
         content: body.content,
         category: body.category,
+        sportId: body.sportId ?? null,
+        eventId: body.eventId ?? null,
         tags: body.tags && body.tags.length > 0 ? {
           create: body.tags.map(userId => ({ userId }))
         } : undefined,
@@ -95,6 +116,10 @@ export async function postRoutes(app: FastifyInstance) {
       include: {
         author: {
           select: { id: true, name: true, username: true, avatar: true },
+        },
+        sport: true,
+        event: {
+          select: { id: true, title: true, startAt: true, locationName: true },
         },
         media: true,
         tags: {
@@ -112,6 +137,50 @@ export async function postRoutes(app: FastifyInstance) {
         data: { postId: post.id },
       });
     }
+
+    // Notify @mentioned users in post content
+    const mentionedUsernames = extractMentions(body.content);
+    if (mentionedUsernames.length > 0) {
+      const mentionedUsers = await prisma.user.findMany({
+        where: { username: { in: mentionedUsernames }, id: { not: authorId } },
+        select: {
+          id: true,
+          expoPushToken: true,
+          settings: { select: { notifyMentions: true } },
+        },
+      });
+      const eligible = mentionedUsers.filter((u) => u.settings?.notifyMentions !== false);
+      if (eligible.length > 0) {
+        await prisma.notification.createMany({
+          data: eligible.map((u) => ({
+            userId: u.id,
+            type: 'POST_MENTION',
+            title: 'You were mentioned',
+            body: `${post.author.name} mentioned you in a post`,
+            data: { postId: post.id, userId: authorId },
+          })),
+        }).catch(() => {});
+        sendExpoPushBatch(
+          eligible
+            .filter((u) => !!u.expoPushToken)
+            .map((u) => ({
+              to: u.expoPushToken!,
+              title: 'You were mentioned',
+              body: `${post.author.name} mentioned you in a post`,
+              data: { postId: post.id },
+            }))
+        ).catch(() => {});
+      }
+    }
+
+    // Async follower notification (non-blocking)
+    enqueueFollowerNotifications({
+      actorId: authorId,
+      type: 'NEW_FOLLOWER_POST',
+      title: `${post.author.name} shared a post`,
+      body: (body.content ?? 'Shared a new post').slice(0, 120),
+      data: { postId: post.id, userId: authorId },
+    });
 
     return reply.status(201).send({ success: true, data: post });
   });
@@ -343,25 +412,41 @@ export async function postRoutes(app: FastifyInstance) {
     }
 
     // Notify @mentioned users
-    const mentionMatches = body.content.match(/@(\w+)/g);
-    if (mentionMatches && mentionMatches.length > 0) {
-      const usernames = mentionMatches.map((m: string) => m.slice(1));
+    const usernames = extractMentions(body.content);
+    if (usernames.length > 0) {
       const mentionedUsers = await prisma.user.findMany({
         where: { username: { in: usernames } },
-        select: { id: true, username: true },
+        select: {
+          id: true,
+          username: true,
+          expoPushToken: true,
+          settings: { select: { notifyMentions: true } },
+        },
       });
 
-      for (const mentionedUser of mentionedUsers) {
-        if (mentionedUser.id === authorId || mentionedUser.id === post.authorId) continue;
-        await prisma.notification.create({
-          data: {
-            userId: mentionedUser.id,
+      const eligible = mentionedUsers.filter(
+        (u) => u.id !== authorId && u.id !== post.authorId && u.settings?.notifyMentions !== false
+      );
+      if (eligible.length > 0) {
+        await prisma.notification.createMany({
+          data: eligible.map((u) => ({
+            userId: u.id,
             type: 'COMMENT_MENTION',
             title: '💬 You were mentioned',
             body: `${comment.author.name} mentioned you in a comment`,
             data: { postId, commentId: comment.id },
-          },
+          })),
         }).catch(() => {});
+        sendExpoPushBatch(
+          eligible
+            .filter((u) => !!u.expoPushToken)
+            .map((u) => ({
+              to: u.expoPushToken!,
+              title: 'You were mentioned',
+              body: `${comment.author.name} mentioned you in a comment`,
+              data: { postId, commentId: comment.id },
+            }))
+        ).catch(() => {});
       }
     }
 
@@ -405,5 +490,25 @@ export async function postRoutes(app: FastifyInstance) {
 
     await prisma.comment.delete({ where: { id: commentId } });
     return reply.send({ success: true, message: 'Comment deleted' });
+  });
+
+  // ─── Toggle Comment Like ───────────────────────────────
+  app.post('/:id/comments/:commentId/like', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const { commentId } = request.params as { id: string; commentId: string };
+    const { id: userId } = request.user as { id: string };
+
+    const existing = await prisma.like.findUnique({
+      where: { userId_commentId: { userId, commentId } },
+    });
+
+    if (existing) {
+      await prisma.like.delete({ where: { id: existing.id } });
+      return reply.send({ success: true, data: { liked: false } });
+    }
+
+    await prisma.like.create({
+      data: { userId, commentId },
+    });
+    return reply.send({ success: true, data: { liked: true } });
   });
 }

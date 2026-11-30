@@ -58,5 +58,22 @@
     "account": "الحساب",
     "signOut": "تسجيل الخروج",
     "deleteAccount": "حذف الحساب"
+  },
+  "partners": {
+    "title": "البحث عن شركاء",
+    "create": "ابحث عن شريك تدريب",
+    "imIn": "أنا منضم!",
+    "suggested": "تطابقات مقترحة"
+  },
+  "track": {
+    "title": "تتبع النشاط",
+    "startGps": "بدء تتبع GPS",
+    "finishSave": "إنهاء وحفظ الجلسة"
+  },
+  "chat": {
+    "title": "الرسائل",
+    "newGroup": "مجموعة جديدة",
+    "placeholder": "اكتب رسالة...",
+    "typing": "يكتب الآن..."
   }
 }

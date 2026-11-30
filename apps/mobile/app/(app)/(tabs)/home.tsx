@@ -2,6 +2,7 @@ import {
   View, Text, StyleSheet, SafeAreaView, FlatList,
   ActivityIndicator, TouchableOpacity, ScrollView, RefreshControl, Image
 } from 'react-native';
+import { useState } from 'react';
 import { useRouter } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
@@ -9,6 +10,8 @@ import { theme } from '../../../src/theme';
 import { useLocationStore } from '../../../src/stores/location.store';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { eventService } from '../../../src/services/event.service';
+import { sportService } from '../../../src/services/sport.service';
+import { SportSwitcherChips } from '../../../src/components/common/SportSwitcherChips';
 import { userSearchService } from '../../../src/services/user.service';
 import { OnlineIndicator } from '../../../src/components/common/OnlineIndicator';
 import { resolveMediaUrl } from '../../../src/services/post.service';
@@ -29,6 +32,12 @@ export default function HomeScreen() {
   const queryClient = useQueryClient();
   const { latitude, longitude } = useLocationStore();
   const { user } = useAuthStore();
+  const [selectedSportId, setSelectedSportId] = useState<string | null>(null);
+
+  const { data: sports = [] } = useQuery({
+    queryKey: ['sports'],
+    queryFn: () => sportService.getSports(),
+  });
 
   const { data: motivation, refetch: refetchMotivation } = useQuery({
     queryKey: ['motivation', 'today'],
@@ -70,11 +79,15 @@ export default function HomeScreen() {
     refetchMotivation();
   };
 
-  const popularEvents = [...nearbyEvents]
+  const filteredNearby = selectedSportId
+    ? nearbyEvents.filter((e) => e.sportId === selectedSportId)
+    : nearbyEvents;
+
+  const popularEvents = [...filteredNearby]
     .sort((a, b) => (b.participantCount ?? 0) - (a.participantCount ?? 0))
     .slice(0, 5);
 
-  const upcomingEvents = nearbyEvents
+  const upcomingEvents = filteredNearby
     .filter((e) => e.status === 'UPCOMING')
     .slice(0, 5);
 
@@ -101,19 +114,27 @@ export default function HomeScreen() {
               <Text style={styles.greeting}>{getGreeting()} 👋</Text>
               <Text style={styles.name}>{user?.name?.split(' ')[0] || 'Runner'}</Text>
             </View>
-            <TouchableOpacity
-              style={styles.notifBtn}
-              onPress={() => router.push('/(app)/notifications')}
-            >
-              <Ionicons name="notifications-outline" size={22} color={theme.colors.text} />
-              {unreadNotifCount > 0 && (
-                <View style={styles.notifBadge}>
-                  <Text style={styles.notifBadgeText}>
-                    {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity
+                style={styles.notifBtn}
+                onPress={() => router.push('/(app)/chat' as any)}
+              >
+                <Ionicons name="chatbubbles-outline" size={22} color={theme.colors.text} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.notifBtn}
+                onPress={() => router.push('/(app)/notifications')}
+              >
+                <Ionicons name="notifications-outline" size={22} color={theme.colors.text} />
+                {unreadNotifCount > 0 && (
+                  <View style={styles.notifBadge}>
+                    <Text style={styles.notifBadgeText}>
+                      {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
 
           <View style={styles.dateBadge}>
@@ -125,13 +146,13 @@ export default function HomeScreen() {
           <View style={styles.quickActions}>
             <TouchableOpacity
               style={styles.createRunBtn}
-              onPress={() => router.push('/(app)/run/live')}
+              onPress={() => router.push('/(app)/track' as any)}
               activeOpacity={0.85}
             >
               <View style={styles.quickActionIcon}>
                 <Ionicons name="play" size={20} color="#fff" />
               </View>
-              <Text style={styles.createRunText}>Start Free Run</Text>
+              <Text style={styles.createRunText}>Track Activity</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.quickBtn}
@@ -145,16 +166,23 @@ export default function HomeScreen() {
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.quickBtn}
-              onPress={() => router.push('/(app)/run/history')}
+              onPress={() => router.push('/(app)/partners' as any)}
               activeOpacity={0.85}
             >
               <View style={[styles.quickActionIcon, styles.quickActionIconTertiary]}>
-                <Ionicons name="footsteps-outline" size={18} color={theme.colors.tertiary} />
+                <Ionicons name="people-outline" size={18} color={theme.colors.tertiary} />
               </View>
-              <Text style={styles.quickBtnText}>My Runs</Text>
+              <Text style={styles.quickBtnText}>Partners</Text>
             </TouchableOpacity>
           </View>
         </View>
+
+        {/* ── Sport Switcher ── */}
+        <SportSwitcherChips
+          selectedSportId={selectedSportId}
+          sports={sports}
+          onSelect={(sportId) => setSelectedSportId(sportId)}
+        />
 
         {/* ── All Runners ── */}
         {allRunners.length > 0 && (

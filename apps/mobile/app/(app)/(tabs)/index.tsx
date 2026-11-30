@@ -11,6 +11,7 @@ import { EventCard } from '../../../src/components/events/EventCard';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { useState } from 'react';
 import MapView, { Marker, Callout } from '../../../src/components/common/MapView';
+import { SportSwitcherChips } from '../../../src/components/common/SportSwitcherChips';
 import { Ionicons } from '@expo/vector-icons';
 
 const SPORT_EMOJIS: Record<string, string> = {
@@ -133,27 +134,11 @@ export default function ExploreScreen() {
           )}
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filtersScroll}>
-          <TouchableOpacity
-            style={[styles.filterChip, !selectedSportId && styles.filterChipActive]}
-            onPress={() => setSelectedSportId(null)}
-          >
-            <Text style={[styles.filterChipText, !selectedSportId && styles.filterChipTextActive]}>
-              🏅 All
-            </Text>
-          </TouchableOpacity>
-          {sports.map(sport => (
-            <TouchableOpacity
-              key={sport.id}
-              style={[styles.filterChip, selectedSportId === sport.id && styles.filterChipActive]}
-              onPress={() => setSelectedSportId(sport.id)}
-            >
-              <Text style={[styles.filterChipText, selectedSportId === sport.id && styles.filterChipTextActive]}>
-                {SPORT_EMOJIS[sport.name] || '⚡'} {sport.name}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
+        <SportSwitcherChips
+          selectedSportId={selectedSportId}
+          sports={sports}
+          onSelect={(sportId) => setSelectedSportId(sportId)}
+        />
       </View>
 
       {/* Result count label */}

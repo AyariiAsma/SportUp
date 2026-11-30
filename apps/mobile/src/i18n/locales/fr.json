@@ -58,5 +58,22 @@
     "account": "Compte",
     "signOut": "Déconnexion",
     "deleteAccount": "Supprimer le compte"
+  },
+  "partners": {
+    "title": "Trouver des partenaires",
+    "create": "Chercher un partenaire",
+    "imIn": "Je participe !",
+    "suggested": "Profils compatibles"
+  },
+  "track": {
+    "title": "Suivre une activité",
+    "startGps": "Démarrer le GPS",
+    "finishSave": "Terminer et enregistrer"
+  },
+  "chat": {
+    "title": "Messages",
+    "newGroup": "Nouveau groupe",
+    "placeholder": "Écrire un message...",
+    "typing": "Quelqu'un écrit..."
   }
 }

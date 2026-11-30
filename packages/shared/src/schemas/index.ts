@@ -56,6 +56,7 @@ export const updateProfileSchema = z.object({
   lng: z.number().min(-180).max(180).optional(),
   runningLevel: z.nativeEnum(RunningLevel).optional(),
   preferredSports: z.array(z.string()).optional(),
+  preferredSportIds: z.array(z.string()).optional(),
 });
 
 // ─── Event Schemas ───────────────────────────────────────
@@ -126,8 +127,16 @@ export const eventQuerySchema = z.object({
 export const createPostSchema = z.object({
   content: z.string().max(5000).optional(),
   category: z.nativeEnum(PostCategory).default(PostCategory.GENERAL),
+  sportId: z.string().optional(),
+  eventId: z.string().optional(),
   mediaIds: z.array(z.string()).max(10).optional(),
   tags: z.array(z.string()).max(50).optional(),
+});
+
+export const postQuerySchema = z.object({
+  sportId: z.string().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 
 export const updatePostSchema = createPostSchema.partial();
@@ -168,5 +177,8 @@ export * from './club.schema';
 export * from './challenge.schema';
 export * from './privacy.schema';
 export * from './eventExt.schema';
+export * from './partner.schema';
+export * from './notification.schema';
+export * from './chat.schema';
 
 export { RunningLevel };

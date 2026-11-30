@@ -2,7 +2,8 @@ import { View, Text, StyleSheet, ScrollView, SafeAreaView, TouchableOpacity, Ale
 import { useRouter } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { createEventSchema, type CreateEventInput, Difficulty } from '@sportup/shared';
+import { createEventSchema, type CreateEventInput, Difficulty, getSportConfig } from '@sportup/shared';
+import { SportSwitcherChips } from '../../../src/components/common/SportSwitcherChips';
 import { theme } from '../../../src/theme';
 import { Button } from '../../../src/components/common/Button';
 import { TextInput } from '../../../src/components/common/TextInput';
@@ -72,6 +73,9 @@ export default function CreateEventScreen() {
   }, [sports]);
 
   const selectedSportId = watch('sportId');
+  const selectedSportObj = sports.find((s) => s.id === selectedSportId);
+  const sportConfig = getSportConfig(selectedSportObj?.name || selectedSportId);
+  const metadataValues = (watch('metadata') as Record<string, unknown> | undefined) ?? {};
   const selectedDifficulty = watch('difficulty');
   const watchLocationName = watch('locationName');
   const watchLocality = watch('locality');
@@ -217,14 +221,76 @@ export default function CreateEventScreen() {
           <View>
             <Text style={styles.pageTitle}>Create Run Activity</Text>
             
-            <Text style={styles.sectionTitle}>Activity Type</Text>
-            <View style={styles.activityBadgeContainer}>
-              <View style={styles.activityBadge}>
-                <Text style={styles.activityBadgeIcon}>🏃</Text>
-                <Text style={styles.activityBadgeText}>Running</Text>
+            <Text style={styles.sectionTitle}>Sport</Text>
+            <SportSwitcherChips
+              showAll={false}
+              selectedSportId={selectedSportId}
+              sports={sports}
+              onSelect={(id) => {
+                if (id) {
+                  setValue('sportId', id, { shouldValidate: true });
+                  setValue('metadata', {});
+                }
+              }}
+            />
+
+            {sportConfig.eventExtraFields.length > 0 && (
+              <View style={{ marginBottom: 12 }}>
+                <Text style={styles.sectionTitle}>{sportConfig.name} Details</Text>
+                {sportConfig.eventExtraFields.map((field) => {
+                  const currentVal = metadataValues[field.key];
+                  if (field.type === 'select' && field.options) {
+                    return (
+                      <View key={field.key} style={{ marginBottom: 10 }}>
+                        <Text style={{ color: theme.colors.textSecondary, fontSize: 12, marginBottom: 6 }}>
+                          {field.label}
+                        </Text>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                          {field.options.map((opt) => {
+                            const active = currentVal === opt;
+                            return (
+                              <TouchableOpacity
+                                key={opt}
+                                onPress={() =>
+                                  setValue('metadata', { ...metadataValues, [field.key]: opt })
+                                }
+                                style={{
+                                  paddingHorizontal: 12,
+                                  paddingVertical: 7,
+                                  borderRadius: 9999,
+                                  backgroundColor: active ? sportConfig.color : theme.colors.surface,
+                                  borderWidth: 1,
+                                  borderColor: active ? sportConfig.color : theme.colors.surfaceElevated,
+                                }}
+                              >
+                                <Text style={{ color: active ? '#fff' : theme.colors.textSecondary, fontSize: 12 }}>
+                                  {opt}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    );
+                  }
+                  return (
+                    <TextInput
+                      key={field.key}
+                      label={field.unit ? `${field.label} (${field.unit})` : field.label}
+                      placeholder={field.placeholder}
+                      keyboardType={field.type === 'number' ? 'numeric' : 'default'}
+                      value={currentVal != null ? String(currentVal) : ''}
+                      onChangeText={(txt) =>
+                        setValue('metadata', {
+                          ...metadataValues,
+                          [field.key]: field.type === 'number' && txt !== '' ? Number(txt) : txt,
+                        })
+                      }
+                    />
+                  );
+                })}
               </View>
-              <Text style={styles.activityBadgeSubtitle}>SportUp is dedicated exclusively to running events</Text>
-            </View>
+            )}
 
             <Text style={styles.sectionTitle}>Details</Text>
             <Controller

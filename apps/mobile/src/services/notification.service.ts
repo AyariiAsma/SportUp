@@ -1,5 +1,6 @@
 import { api } from './api';
-import type { ApiResponse } from '@sportup/shared';
+import * as Notifications from 'expo-notifications';
+import type { ApiResponse, NotificationSettingsInput } from '@sportup/shared';
 
 export interface Notification {
   id: string;
@@ -24,5 +25,39 @@ export const notificationService = {
 
   async markAllAsRead(): Promise<void> {
     await api.post('/notifications/read-all');
+  },
+
+  async registerPushToken(token: string): Promise<void> {
+    await api.post('/notifications/push-token', { token });
+  },
+
+  async registerExpoPushIfPermitted(): Promise<string | null> {
+    try {
+      const { status: existing } = await Notifications.getPermissionsAsync();
+      let finalStatus = existing;
+      if (existing !== 'granted') {
+        const { status } = await Notifications.requestPermissionsAsync();
+        finalStatus = status;
+      }
+      if (finalStatus !== 'granted') return null;
+      const tokenData = await Notifications.getExpoPushTokenAsync();
+      if (tokenData.data) {
+        await api.post('/notifications/push-token', { token: tokenData.data });
+        return tokenData.data;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+
+  async getSettings(): Promise<Record<string, boolean | string>> {
+    const res = await api.get<ApiResponse<Record<string, boolean | string>>>('/notifications/settings');
+    return res.data.data;
+  },
+
+  async updateSettings(patch: NotificationSettingsInput): Promise<Record<string, boolean | string>> {
+    const res = await api.patch<ApiResponse<Record<string, boolean | string>>>('/notifications/settings', patch);
+    return res.data.data;
   },
 };

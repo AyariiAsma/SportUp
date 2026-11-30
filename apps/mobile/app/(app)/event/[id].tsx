@@ -11,7 +11,7 @@ import { Button } from '../../../src/components/common/Button';
 import { format, formatDistanceToNow } from 'date-fns';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { useState, useRef } from 'react';
-import type { EventComment } from '@sportup/shared';
+import { getSportConfig, type EventComment } from '@sportup/shared';
 import ViewShot from 'react-native-view-shot';
 import * as Sharing from 'expo-sharing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -369,6 +369,38 @@ export default function EventDetailScreen() {
               )}
             </View>
           </View>
+
+          {/* ── Sport-specific metadata (config-driven) ── */}
+          {(() => {
+            const cfg = getSportConfig(event.sport?.name);
+            const meta = (event as any).metadata as Record<string, unknown> | undefined;
+            const entries = cfg.eventExtraFields
+              .map((f) => ({ field: f, val: meta?.[f.key] }))
+              .filter((x) => x.val !== undefined && x.val !== null && x.val !== '');
+            if (entries.length === 0) return null;
+            return (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+                {entries.map(({ field, val }) => (
+                  <View
+                    key={field.key}
+                    style={{
+                      backgroundColor: theme.colors.surface,
+                      borderColor: cfg.color,
+                      borderWidth: 1,
+                      borderRadius: 10,
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                    }}
+                  >
+                    <Text style={{ color: theme.colors.textMuted, fontSize: 10 }}>{field.label}</Text>
+                    <Text style={{ color: theme.colors.text, fontSize: 13, fontWeight: '600' }}>
+                      {String(val)}{field.unit ? ` ${field.unit}` : ''}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            );
+          })()}
 
           {/* ── Organizer ── */}
           <View style={styles.organizerCard}>

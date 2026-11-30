@@ -7,8 +7,10 @@ import {
   createCommentSchema,
   eventQuerySchema,
   markAttendanceSchema,
+  validateEventExtra,
 } from '@sportup/shared';
 import { applyAttendanceDecision } from '../rank/rank.service';
+import { enqueueFollowerNotifications } from '../../lib/jobs';
 
 // Helper: compute event status from current time
 function computeEventStatus(startAt: Date, endAt: Date | null, durationMin: number | null): string {
@@ -249,11 +251,16 @@ export async function eventRoutes(app: FastifyInstance) {
       return reply.status(400).send({ success: false, message: 'Invalid sport' });
     }
 
-    const { routeCoordinates, sportId: _ignored, ...eventData } = body;
+    const validatedMetadata = body.metadata
+      ? validateEventExtra(sport.name, body.metadata)
+      : undefined;
+
+    const { routeCoordinates, sportId: _ignored, metadata: _rawMeta, ...eventData } = body;
 
     const event = await prisma.event.create({
       data: {
         ...eventData,
+        metadata: validatedMetadata,
         sportId: targetSportId,
         startAt: new Date(eventData.startAt),
         endAt: eventData.endAt ? new Date(eventData.endAt) : undefined,
@@ -281,23 +288,26 @@ export async function eventRoutes(app: FastifyInstance) {
       data: { eventId: event.id, userId: organizerId, status: 'CONFIRMED' },
     });
 
-    // Notify all followers about the new event
-    const followers = await prisma.follow.findMany({
-      where: { followingId: organizerId },
-      select: { followerId: true },
-    });
+    // Auto-create an EVENT group conversation for participants
+    await prisma.conversation.create({
+      data: {
+        type: 'EVENT',
+        title: event.title,
+        eventId: event.id,
+        members: {
+          create: [{ userId: organizerId, role: 'ADMIN' }],
+        },
+      },
+    }).catch(() => {});
 
-    if (followers.length > 0) {
-      await prisma.notification.createMany({
-        data: followers.map((f: any) => ({
-          userId: f.followerId,
-          type: 'NEW_FOLLOWER_EVENT',
-          title: 'New Run Created! 🏃‍♂️',
-          body: `${event.organizer.name} just created a new run: ${event.title}`,
-          data: { eventId: event.id },
-        })),
-      });
-    }
+    // Notify all followers asynchronously (non-blocking)
+    enqueueFollowerNotifications({
+      actorId: organizerId,
+      type: 'NEW_FOLLOWER_EVENT',
+      title: `New ${sport.label} Event!`,
+      body: `${event.organizer.name} created: ${event.title}`,
+      data: { eventId: event.id, sportId: sport.id },
+    });
 
     return reply.status(201).send({ success: true, data: formatEvent(event, organizerId) });
   });
@@ -386,6 +396,14 @@ export async function eventRoutes(app: FastifyInstance) {
 
     try {
       await prisma.eventParticipant.create({ data: { eventId, userId, status: 'CONFIRMED' } });
+      const evConv = await prisma.conversation.findUnique({ where: { eventId } });
+      if (evConv) {
+        await prisma.conversationMember.upsert({
+          where: { conversationId_userId: { conversationId: evConv.id, userId } },
+          create: { conversationId: evConv.id, userId, role: 'MEMBER' },
+          update: {},
+        });
+      }
       await prisma.notification.create({
         data: {
           userId: event.organizerId,
@@ -420,6 +438,12 @@ export async function eventRoutes(app: FastifyInstance) {
     if (computedStatus === 'COMPLETED') return reply.status(400).send({ success: false, message: 'Cannot leave a completed run' });
 
     await prisma.eventParticipant.deleteMany({ where: { eventId, userId } });
+    const evConv = await prisma.conversation.findUnique({ where: { eventId } });
+    if (evConv) {
+      await prisma.conversationMember.deleteMany({
+        where: { conversationId: evConv.id, userId },
+      });
+    }
     return reply.send({ success: true, message: 'Left run successfully' });
   });
 
