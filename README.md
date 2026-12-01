@@ -2,10 +2,11 @@
 
 # 🏃‍♂️ SportUp
 
-**The Social Running & Sports Community App**
+**The Multi-Sport Social Tracking & Community App**
 
 *Connect. Train. Compete.*
 
+[![Version](https://img.shields.io/badge/Version-1.1.0-FF6B35)](https://github.com/AyariiAsma/SportUp)
 [![Expo SDK](https://img.shields.io/badge/Expo-57.0-000020?logo=expo)](https://expo.dev)
 [![React Native](https://img.shields.io/badge/React%20Native-0.86-61DAFB?logo=react)](https://reactnative.dev)
 [![Fastify](https://img.shields.io/badge/Fastify-4.x-000000?logo=fastify)](https://fastify.dev)
@@ -19,184 +20,90 @@
 
 ## 📖 Overview
 
-**SportUp** is a full-stack, cross-platform mobile application designed to bring athletes together. Whether you are a solo runner tracking your morning run or an organizer creating community running events, SportUp gives you everything you need to stay active, connected, and motivated.
+**SportUp** is a full-stack, multi-sport social fitness platform built with React Native (Expo SDK 57), Fastify 4, Prisma, PostgreSQL, and TypeScript. Whether you're tracking GPS runs, rides, or hikes, timing a swim or yoga session, logging a football/padel match, finding a training partner, or climbing per-sport leaderboards with transparent points breakdowns, SportUp unifies tracking, community, and fair progression.
 
 ---
 
-## ✨ Features
+## ✨ Key Features
 
-### 🏃 Live Run Tracking
-- **GPS-powered live tracking** with real-time distance, pace, and duration KPIs.
-- **Per-kilometer splits** — every kilometer is recorded automatically.
-- **Audio cues** via text-to-speech — the app announces your pace and distance each km.
-- **Pause & Resume** — full control over your tracking session.
-- **Custom Run Names** — when you finish, a smart modal prompts you to name your run, with the name auto-suggested based on the time of day (Morning Run, Evening Run…).
-- **Planned Event Runs** — starting a scheduled event automatically pre-fills the run name with the event's title.
+### 🏅 Per-Sport Points System & Transparent Breakdown (`v1.1.0`)
+- **Single-Source Scoring Engine (`packages/shared/src/config/scoring.ts`):** Pure, unit-tested scoring config across **Running**, **Cycling**, **Hiking**, **Swimming**, **Football**, **Basketball**, **Tennis / Padel**, and **Yoga / Fitness**.
+- **Ledger Architecture (`PointsTransaction`):** Every earned point is stored as an auditable ledger row rather than an opaque counter. Editing or deleting an activity automatically voids and recomputes its transactions.
+- **Anti-Cheat & Fair Play:** Enforces minimum durations, realistic max speed / vehicle speed & GPS spike rejection, GPS spoofing flags, and daily per-sport point caps.
+- **Per-Sport Levels:** Independent progression per sport (`Beginner → Intermediate → Advanced → Elite`) with progress bars and `"How Points Work"` rules table generated directly from the shared config.
+- **Activity Breakdown Cards:** Plain-language itemized breakdowns on activity details (`Running · 5.2 km × 10 pts = +52`, `Personal Record = +10`, `Total = 62 pts`).
+- **Filtered Leaderboards:** Filter by sport, time period (`Week` / `Month` / `All Time`), and scope (`Global` / `Following`), with your rank pinned at the bottom and tap-to-inspect member sport breakdowns & line items.
 
-### 📅 Planned Events & Group Runs
-- **Browse events** on the Explore screen — list view or map view.
-- **Nearby vs. Global** — toggle between runs near your location and all runs across the entire platform (e.g., browse runs in Nabeul from Beja).
-- **Join & Leave** runs with one tap.
-- **Organizer Tools** — create, edit, and delete your own events with distance, difficulty, max participants, location, and a custom route.
-- **Start Run Now** — both organizers and participants can start live GPS tracking directly from the event page, with the session linked to that event.
-- **Invitations** — invite friends to private events.
+### 💬 Private 1-on-1 & Group Conversations (`v1.1.0`)
+- **Strict Direct Chat Invariant:** `DIRECT` conversations always contain exactly 2 members and are deduplicated via a sorted unique `directKey` (`POST /api/v1/conversations/direct { userId }`).
+- **Multiple Entry Points:** Start or resume a direct chat from athlete **profiles**, the **followers/following list**, **accepted partner requests**, or the inbox **New Message** user search.
+- **Inbox & Chat Controls:** Inbox search, unread badges, read receipts, typing indicators, WebSocket real-time delivery with 4s REST polling fallback, plus **Mute**, **Delete Chat (My View)**, **Report**, and **Block/Unblock** controls.
+- **Group & Event Chats:** Role-based group chats (`ADMIN` / `MEMBER`) supporting add/remove/leave and auto-created event chats.
 
-### 📊 Run History & Dashboard
-- Full **post-run history** with an expandable card per run.
-- Displays: run title, date/time, distance (KM), duration, average pace.
-- **Splits breakdown** — see your pace for every individual kilometer.
-- **Route replay** — view the GPS path you took on a map.
+### ⌨️ Accessible Forms, Keyboards & RTL Support (`v1.1.0`)
+- Shared `<AppTextInput>`, `<FormScreen>`, and `<StickyActionBar>` components across auth, event creation/editing, partner requests, post composer, profile editing, goals, activity logging, and chat.
+- Primary actions stay pinned above the software keyboard, tab bar, and device safe area (`softwareKeyboardLayoutMode: "resize"` on Android).
+- High-contrast placeholders, multiline auto-grow, clear buttons, `maxFontSizeMultiplier={1.3}`, and RTL layout support (English, French, Arabic).
 
-### 🌍 Explore & Discover
-- Explore activities by location (GPS-based or profile-based region).
-- **Sport filters** — filter by Running, Cycling, Football, Yoga, and more.
-- **Search bar** — search events by title or description.
-- **Map view** — see events pinned on an interactive map with callouts.
-
-### 👥 Social & Community
-- **Follow/Unfollow** other athletes.
-- **Follower notifications** — when someone you follow creates a new event, you get an instant in-app notification with a direct link to join.
-- **Social Feed** — a post feed with likes, comments, and nested replies.
-- **Comment likes & mentions**.
-- **Leaderboard** — rank athletes by total distance and score.
-- **Profiles** — view athlete profiles with their stats, level, and event history.
-
-### 🔔 Notifications
-- Real-time in-app **Notification Center**.
-- Covers: new follower events, event invites, reminders, kudos, join confirmations, and rank-ups.
-- Smart tap navigation — tapping a notification routes you directly to the relevant screen.
-- Mark individual or all notifications as read.
-
-### 🏅 Ranking & Gamification
-- Athletes earn **rank scores** based on event attendance and total distance run.
-- **Running levels**: Beginner → Intermediate → Advanced → Elite.
-- Live **Leaderboard** to compare progress with the community.
-
-### 👤 Profile & Onboarding
-- Google OAuth and email/password sign-in.
-- Guided **profile setup** — set your governorate, preferred sports, running level, bio, and avatar.
-- Upload a **custom profile picture**.
-- View your own stats: total distance, events joined, rank score.
+### 🏃 Multi-Sport Tracking & Events
+- **Config-Driven Tracking (`/(app)/track`):** `GPS` mode (Running, Cycling, Hiking), `TIMER` mode (Swimming, Yoga/Fitness), and `MANUAL_SCORE` mode (Football, Basketball, Tennis/Padel).
+- **Live GPS Tracker (`/(app)/run/live`):** Real-time distance, pace/speed, kilometer splits, audio cues via `expo-speech`, and offline sync queue.
+- **Planned Events & Check-In:** Map/list discovery, multi-step wizard, QR/code attendance check-in, and organizer confirmation.
+- **Training Partner Finder (`/api/v1/partners`):** Browse nearby partner requests, request to join, and auto-create a direct chat upon acceptance.
+- **Social Feed, Clubs, Segments & Analytics:** Activity cards, `@mentions`, photo uploads, segment matching, personal records, training goals, and privacy zones.
 
 ---
 
 ## 🛠️ Tech Stack
 
-### 💻 Web Application (`apps/web`)
-
-| Technology | Purpose |
+| Layer | Technologies |
 |---|---|
-| **React 19** | Modern reactive component UI |
-| **Vite 5** | High-performance build tool & dev server |
-| **Tailwind CSS** | SportUp athletic dark/coral theme styling |
-| **Leaflet & OpenStreetMap** | Interactive dark maps for GPS tracking & event discovery |
-| **Web Speech API** | Hands-free audio voice coach announcing kilometer splits |
-| **HTML5 Geolocation + Simulator** | Real-time GPS tracker + desktop route simulator |
-| **Canvas Confetti** | Celebratory animations on workout completion & rank ups |
-| **Lucide Icons** | Clean vector iconography |
-
-### 📱 Mobile App (`apps/mobile`)
-
-| Technology | Purpose |
-|---|---|
-| **React Native 0.86** | Cross-platform mobile framework |
-| **Expo SDK 57** | Managed workflow, native module access |
-| **Expo Router** | File-based navigation (similar to Next.js) |
-| **TypeScript** | Type-safe development |
-| **Zustand** | Lightweight global state management |
-| **TanStack Query v5** | Server state, caching, and data fetching |
-| **React Hook Form + Zod** | Form validation and schema enforcement |
-| **Expo Location** | GPS location tracking |
-| **Expo Speech** | Audio pace announcements during runs |
-| **Expo Notifications** | Push notification support |
-| **Expo Image Picker** | Avatar upload from camera/gallery |
-| **React Native Maps** | Interactive maps for events and routes |
-| **Axios** | HTTP client for API communication |
-| **date-fns** | Date formatting utilities |
-| **geolib** | Geospatial calculations (distance, pace) |
-| **React Native Reanimated** | Smooth UI animations |
-
-### ⚡ API Server (`apps/api`)
-
-| Technology | Purpose |
-|---|---|
-| **Fastify 4** | High-performance Node.js web framework |
-| **TypeScript** | Type-safe backend |
-| **Prisma ORM** | Type-safe database access & migrations |
-| **PostgreSQL** | Relational database |
-| **@fastify/jwt** | JWT authentication |
-| **@fastify/cors** | Cross-origin resource sharing |
-| **@fastify/rate-limit** | API rate limiting |
-| **@fastify/multipart** | File upload handling |
-| **bcrypt** | Password hashing |
-| **Zod** | Request body validation |
-| **sharp** | Server-side image processing |
-
-### 📦 Shared Package (`packages/shared`)
-
-| Technology | Purpose |
-|---|---|
-| **TypeScript + Zod** | Shared schemas and types used by both app and API |
-
-### 🗄️ Database & Deployment
-
-| Platform | Purpose |
-|---|---|
-| **PostgreSQL (local)** | Local development database |
-| **Neon (cloud)** | Serverless PostgreSQL for production |
-| **Render.com** | API server hosting |
-| **EAS (Expo Application Services)** | Mobile app builds & OTA updates |
+| **Mobile (`apps/mobile`)** | React Native `0.86`, Expo SDK `57`, Expo Router, TypeScript, Zustand, TanStack Query v5, React Hook Form + Zod, Expo Location, Expo Speech, Expo Notifications, React Native Maps, FlashList |
+| **API (`apps/api`)** | Fastify 4, TypeScript, Prisma ORM `5.x`, PostgreSQL, `@fastify/jwt`, `@fastify/websocket`, `@fastify/rate-limit`, `@fastify/multipart`, `bcrypt`, `zod`, `sharp` |
+| **Web (`apps/web`)** | React 19, Vite 5, Tailwind CSS, Leaflet & OpenStreetMap |
+| **Shared (`packages/shared`)** | Zod schemas, TypeScript models, sports & scoring config (`SPORT_REGISTRY`, `SPORT_SCORING_CONFIG`), geodesic & segment math, chat permissions |
+| **Cloud & Infra** | PostgreSQL (Local / Neon), Render.com (API), Expo EAS (Android/iOS builds) |
 
 ---
 
 ## 🗂️ Project Structure
 
-```
+```text
 SportUp/
 ├── apps/
-│   ├── web/                      # React 19 + Vite + Tailwind web app
-│   │   ├── src/
-│   │   │   ├── components/       # Header, LiveTracker, Events, Feed, Leaderboard, Map
-│   │   │   ├── hooks/            # useLiveTracker (GPS, voice coach, route simulator)
-│   │   │   ├── data/             # Mock & seed athlete data
-│   │   │   └── utils/            # Geodesic math, pace, splits
-│   │
-│   ├── mobile/                   # React Native / Expo app
+│   ├── mobile/                         # React Native / Expo SDK 57 app (v1.1.0)
 │   │   ├── app/
-│   │   │   ├── (app)/
-│   │   │   │   ├── (tabs)/
-│   │   │   │   │   ├── home.tsx         # Dashboard & quick actions
-│   │   │   │   │   ├── index.tsx        # Explore events (map/list)
-│   │   │   │   │   ├── events.tsx       # My events
-│   │   │   │   │   ├── feed.tsx         # Social feed
-│   │   │   │   │   ├── leaderboard.tsx  # Rankings
-│   │   │   │   │   └── profile.tsx      # User profile
-│   │   │   │   ├── event/               # Event detail, create, edit
-│   │   │   │   ├── run/                 # Live tracking & history
-│   │   │   │   ├── post/                # Post detail
-│   │   │   │   └── notifications.tsx
+│   │   │   ├── (auth)/                 # login, register
+│   │   │   └── (app)/
+│   │   │       ├── (tabs)/             # home, explore, events, feed, leaderboard, profile
+│   │   │       ├── chat/               # inbox, new-direct, new-group, room [id]
+│   │   │       ├── points/             # my points overview & dynamic rules screen
+│   │   │       ├── run/                # live GPS tracker, history, detail [id] + breakdown
+│   │   │       ├── track/              # multi-sport tracker (GPS / Timer / Match Score)
+│   │   │       ├── event/              # create, edit, detail, check-in
+│   │   │       ├── partners/           # partner finder & requests
+│   │   │       ├── club/               # clubs & club walls
+│   │   │       ├── post/               # post composer & detail
+│   │   │       ├── profile/            # edit profile, goals, personal records
+│   │   │       └── user/               # public athlete profile + Message CTA
 │   │   └── src/
-│   │       ├── components/             # Reusable UI components
-│   │       ├── hooks/                  # Custom hooks (useLiveRunTracking…)
-│   │       ├── services/               # API service modules
-│   │       ├── stores/                 # Zustand global stores
-│   │       └── theme/                  # Design tokens & styles
+│   │       ├── components/common/      # AppTextInput, FormScreen, StickyActionBar, PointsBreakdownCard...
+│   │       ├── hooks/                  # useLiveRunTracking...
+│   │       ├── services/               # api, auth, activity, points, chat, event, partner...
+│   │       └── stores/                 # Zustand stores
 │   │
-│   └── api/                           # Fastify REST API server
-│       ├── prisma/
-│       │   └── schema.prisma           # All database models
-│       └── src/
-│           └── modules/
-│               ├── auth/               # Login, register, OAuth
-│               ├── events/             # Event CRUD & participants
-│               ├── users/              # Profiles & follows
-│               ├── feed/               # Posts, comments, likes
-│               ├── runs/               # Run session sync & history
-│               ├── notifications/      # In-app notifications
-│               └── rank/               # Leaderboard & scoring
+│   ├── api/                            # Fastify 4 REST + WebSocket server
+│   │   ├── prisma/schema.prisma        # PostgreSQL models + PointsTransaction ledger
+│   │   └── src/
+│   │       ├── modules/                # auth, users, events, runs, points, chat, partners, clubs, feed...
+│   │       ├── prisma/autoMigrate.ts   # Startup schema & seed sync
+│   │       └── scripts/
+│   │           └── recalculatePoints.ts # Idempotent --dry-run / --apply points migration
+│   │
+│   └── web/                            # React 19 + Vite web companion
 │
 └── packages/
-    └── shared/                        # Shared Zod schemas & TS types
+    └── shared/                         # Shared Zod schemas, scoring engine, math & types
 ```
 
 ---
@@ -206,8 +113,7 @@ SportUp/
 ### Prerequisites
 - **Node.js** >= 20
 - **npm** >= 9
-- **PostgreSQL** running locally
-- **Expo Go** or a development build on your device
+- **PostgreSQL** running locally (or Neon connection string)
 
 ### 1. Clone & Install
 ```bash
@@ -217,179 +123,86 @@ npm install
 ```
 
 ### 2. Configure Environment Variables
-
 Create `apps/api/.env`:
 ```env
 DATABASE_URL="postgresql://USER:PASSWORD@localhost:5432/sportup"
 JWT_SECRET="your-super-secret-jwt-key"
 ```
 
-### 3. Set up the Database
+### 3. Sync Schema & Seed Sports
 ```bash
 cd apps/api
 npx prisma db push
 npx prisma db seed
 ```
 
-### 4. Run the Project
+### 4. Run Locally
 ```bash
 # From the monorepo root
-npm run api      # Starts the Fastify API on http://localhost:3000
-npm run mobile   # Starts the Expo dev server
+npm run api      # Starts Fastify API on http://localhost:3000
+npm run mobile   # Starts Expo dev server
 ```
 
-### 5. Build for Android (EAS)
+---
+
+## 🧪 Tests, Typecheck & Points Recalculation
+
 ```bash
-cd apps/mobile
-npx eas-cli build --platform android --profile preview
+# Typecheck all 3 workspaces (packages/shared, apps/api, apps/mobile)
+npm run typecheck
+
+# Run shared scoring engine unit tests
+cd packages/shared && npm run build && node --test dist/config/scoring.test.js
+
+# Run API points ledger & leaderboard integration tests
+cd apps/api && npx tsx --test src/modules/points/points.routes.test.ts
+
+# Run API direct & group messaging integration tests
+cd apps/api && npx tsx --test src/modules/chat/chat.routes.test.ts
+
+# Run idempotent points recalculation (dry-run first, then --apply)
+cd apps/api && npx tsx src/scripts/recalculatePoints.ts --dry-run
+cd apps/api && npx tsx src/scripts/recalculatePoints.ts --apply
 ```
 
 ---
 
-## 📸 Key Screens
+## 📱 Building Mobile Releases (EAS)
 
-| Screen | Description |
-|---|---|
-| **Home** | Quick actions: start a run, browse events, view recent stats |
-| **Explore** | Map/list of nearby or global events with sport & search filters |
-| **My Events** | Events you've joined, organized, or been invited to |
-| **Live Run** | Real-time GPS tracking with KPIs, splits, and audio cues |
-| **Run History** | All past runs with full stats, pace splits, and route map |
-| **Event Detail** | Join, leave, share, or start a planned run |
-| **Social Feed** | Community posts, likes, and comments |
-| **Leaderboard** | Rankings by distance & score |
-| **Notifications** | All in-app alerts in one place |
-| **Profile** | Your stats, running level, bio, and full history |
+Build profiles are configured in `apps/mobile/eas.json` (`EXPO_PUBLIC_API_URL` points to `https://sportup-8icn.onrender.com/api/v1` for `preview` and `production`):
 
----
-
-## 🚢 Deployment & Infrastructure
-
-SportUp uses a **three-tier cloud infrastructure** for production:
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      PRODUCTION STACK                       │
-│                                                             │
-│  📱 Expo Dev / EAS          ⚡ Render.com       🗄️ Neon     │
-│  ─────────────────         ───────────────     ──────────  │
-│  Mobile App Hosting  ────▶  Fastify REST API  ────▶  PostgreSQL │
-│  OTA Updates               Node.js Server           Serverless DB │
-│  APK/IPA Builds                                             │
-└─────────────────────────────────────────────────────────────┘
-```
-
----
-
-### 🗄️ Neon — Serverless PostgreSQL Database
-
-[Neon](https://neon.tech) is the cloud PostgreSQL database used in production.
-
-**Why Neon?**
-- ✅ Serverless — scales to zero when not in use (no idle costs)
-- ✅ Full PostgreSQL compatibility — works 100% with Prisma ORM
-- ✅ Instant branching — create isolated DB branches for testing
-- ✅ Free tier generous enough for a production MVP
-
-**How it's used:**
-- The production `DATABASE_URL` environment variable on Render points to the Neon connection pooler endpoint.
-- All schema migrations are applied using `npx prisma db push` against the Neon database.
-
-```env
-# Production .env on Render
-DATABASE_URL="postgresql://neondb_owner:<password>@ep-xxxxx.us-east-2.aws.neon.tech/neondb?sslmode=require"
-```
-
----
-
-### ⚡ Render — API Server Hosting
-
-[Render.com](https://render.com) hosts the Fastify REST API in production.
-
-**Why Render?**
-- ✅ Free tier available for web services
-- ✅ Auto-deploy on every Git push to `main`
-- ✅ Built-in environment variable management
-- ✅ Zero-config HTTPS / SSL
-
-**How it's used:**
-- The `apps/api` service is deployed as a **Node.js Web Service** on Render.
-- On every push to `main`, Render automatically runs `npm install && npm run build` then `npm start`.
-- The `render.yaml` file at the root of the repo defines the service configuration.
-
-```yaml
-# render.yaml
-services:
-  - type: web
-    name: sportup-api
-    env: node
-    buildCommand: npm install && npm run build
-    startCommand: npm run start --workspace=apps/api
-```
-
-The mobile app's `API_URL` in `src/services/api.ts` points to:
-```
-https://sportup-api.onrender.com
-```
-
----
-
-### 📱 Expo Dev / EAS — Mobile App Builds
-
-[Expo Application Services (EAS)](https://expo.dev/eas) handles building, distributing, and updating the React Native mobile app.
-
-**Why EAS?**
-- ✅ Build Android APK / iOS IPA in the cloud without needing a Mac or Android Studio
-- ✅ **OTA (Over-the-Air) updates** — push JS-only changes instantly without going through the App Store
-- ✅ **Internal distribution** — share APKs directly with testers via a QR code link
-- ✅ Manages code signing and certificates automatically
-
-**Build Profiles** (defined in `apps/mobile/eas.json`):
-
-| Profile | Distribution | Use Case |
-|---|---|---|
-| `development` | Internal | Dev build with Expo Dev Client for native debugging |
-| `preview` | Internal | Test APK shared with team via QR link |
-| `production` | Store | Final App Store / Play Store submission |
-
-**How to build:**
 ```bash
 cd apps/mobile
 
-# Build a preview APK for Android testers
+# Build Android preview APK
 npx eas-cli build --platform android --profile preview
 
-# Build for production
+# Build production release
 npx eas-cli build --platform android --profile production
 ```
 
-**Expo Go vs Dev Build:**
-- **Expo Go** — use during early development to test JS changes instantly, no build required
-- **Dev Build** — a custom Expo client that includes native modules like `expo-location`, `expo-speech`, and `react-native-maps`; required for full feature testing
+---
+
+## ✅ Mobile UI Verification Checklist (PR Template)
+
+Before shipping mobile UI changes, verify every modified form/screen against:
+- [ ] **Smallest supported screen** (e.g., 360px width): no clipped labels, buttons, or overflows
+- [ ] **Keyboard open**: focused `<AppTextInput>` scrolls into view and `<StickyActionBar>` remains visible above keyboard & bottom safe area
+- [ ] **Long text / 130% font scale**: text wraps cleanly without overlapping or hidden buttons
+- [ ] **RTL (Arabic)**: inputs align right and directional layout/icons render properly
 
 ---
 
-## Multi-Sport, Partner Finder, Tracking & Messaging Notes
+## ⚠️ Production Deployment Notes (Render + Neon)
 
-- **Config-driven Sports (`packages/shared/src/config/sports.ts`):** `Running`, `Cycling`, `Hiking`, `Football`, `Basketball`, `Tennis / Padel`, `Swimming`, and `Yoga / Fitness` are defined via `SPORT_REGISTRY` (`trackingMode`, `metrics`, `eventExtraFields`, `partnerFields`, `filters`). Adding a new sport requires only a new registry entry + seed run.
-- **Partner Finder (`/api/v1/partners`):** Browse nearby/filtered partner requests, view match suggestions (`scorePartnerMatch`), send `"I'm in!"`, and accept/decline to open a direct chat.
-- **Per-Sport Tracking (`/(app)/track`):** `GPS` mode for Running/Cycling/Hiking, `TIMER` mode for Swimming & Yoga/Fitness, and `MANUAL_SCORE` mode for Football, Basketball & Tennis/Padel.
-- **Real-time Messaging (`/api/v1/chat` & `/api/v1/chat/ws`):** WebSocket with JWT auth + automatic 4-second REST polling fallback, cursor pagination, direct chat deduplication, group chats, auto-created event chats, unread counts, read receipts, typing indicator, and block/report support.
-- **Render Free-Tier Limitation:** In `render.yaml`, the API uses Render's `free` plan, which spins down after 15 minutes of inactivity. Spin-down drops active WebSocket connections and causes ~30–50s cold starts on the next request. **Mitigation:** The mobile chat room automatically falls back to 4s REST polling when the WebSocket disconnects; for production real-time SLAs, upgrade `plan: free` to `starter` (always-on) and add Redis Pub/Sub if scaling horizontally.
-
----
-
-
-
-Pull requests are welcome! For major feature changes, please open an issue first.
+- **Render Free-Tier Spin-Down:** `render.yaml` deploys `apps/api` on Render (`https://sportup-8icn.onrender.com`). On the free tier, idle instances spin down after 15 minutes (~30–50s cold start) and close active WebSocket connections. The mobile chat room automatically falls back to 4s REST polling when the WebSocket disconnects.
+- **Auto-Migration:** `autoMigrate.ts` runs `prisma db push --accept-data-loss --skip-generate`, verifies critical columns/tables via SQL, and seeds canonical sports on startup.
 
 ---
 
 ## 📄 License
 
 This project is for educational and personal use. All rights reserved by the SportUp team.
-
----
 
 <div align="center">
 
