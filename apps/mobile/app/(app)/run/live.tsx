@@ -6,16 +6,21 @@ import {
   TouchableOpacity,
   ScrollView,
   Modal,
-  ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
   Platform,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  KeyboardProvider,
+  KeyboardAvoidingView,
+  KeyboardAwareScrollView,
+} from 'react-native-keyboard-controller';
 import { useLiveRunTracking } from '../../../src/hooks/useLiveRunTracking';
 import { theme } from '../../../src/theme';
 import { AppTextInput } from '../../../src/components/common/AppTextInput';
+import { StickyActionBar } from '../../../src/components/common/StickyActionBar';
 import { activityService } from '../../../src/services/activity.service';
 import {
   SportActivityType,
@@ -35,6 +40,7 @@ const SPORT_OPTIONS = [
 
 export default function LiveRunScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { eventId, eventTitle, sportType: paramSportType } = useLocalSearchParams<{
     eventId?: string;
     eventTitle?: string;
@@ -117,7 +123,6 @@ export default function LiveRunScreen() {
 
   const handleStopAndSave = async () => {
     setIsSaving(true);
-    stopTracking();
 
     const payload = {
       clientSessionId,
@@ -145,6 +150,7 @@ export default function LiveRunScreen() {
 
     try {
       const res = await activityService.syncActivity(payload);
+      stopTracking();
       setIsSaving(false);
       setShowSaveModal(false);
       const ptsMsg =
@@ -165,13 +171,22 @@ export default function LiveRunScreen() {
           : [{ text: 'OK', onPress: () => router.back() }]
       );
     } catch {
+      const savedLocally = await activityService.queueOfflineActivity(payload);
       setIsSaving(false);
-      setShowSaveModal(false);
-      Alert.alert(
-        'Saved Offline',
-        'Your workout was saved on your device and will be synced as soon as internet is available.'
-      );
-      router.back();
+      if (savedLocally) {
+        stopTracking();
+        setShowSaveModal(false);
+        Alert.alert(
+          'Saved on this device',
+          'Saved on this device, will sync later.',
+          [{ text: 'OK', onPress: () => router.back() }]
+        );
+      } else {
+        Alert.alert(
+          'Save Failed',
+          'Could not reach server or write offline storage. Please retry.'
+        );
+      }
     }
   };
 
@@ -363,7 +378,7 @@ export default function LiveRunScreen() {
       </ScrollView>
 
       {/* Controls Bar */}
-      <View style={styles.controlsBar}>
+      <View style={[styles.controlsBar, { paddingBottom: Math.max(insets.bottom + 12, 24) }]}>
         {trackingStatus === 'IDLE' ? (
           <TouchableOpacity style={[styles.controlBtn, styles.startBtn]} onPress={handleStart}>
             <Ionicons name="play" size={28} color="#fff" />
@@ -392,86 +407,148 @@ export default function LiveRunScreen() {
       </View>
 
       {/* Save Workout Modal */}
-      <Modal visible={showSaveModal} transparent animationType="slide">
-        <KeyboardAvoidingView
-          style={styles.modalOverlay}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <View style={styles.modalSheet}>
-            <Text style={styles.modalHeading}>Save Activity</Text>
-            <Text style={styles.modalSubheading}>Review workout summary & details</Text>
+      <Modal
+        visible={showSaveModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => !isSaving && setShowSaveModal(false)}
+      >
+        <KeyboardProvider>
+          <KeyboardAvoidingView style={styles.modalOverlay} behavior="padding">
+            <View style={styles.modalSheet}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalHeading} maxFontSizeMultiplier={1.3}>
+                  Save Activity
+                </Text>
+                <Text style={styles.modalSubheading} maxFontSizeMultiplier={1.3}>
+                  Review workout summary & details
+                </Text>
+              </View>
 
-            <AppTextInput
-              label="Title"
-              value={workoutTitle}
-              onChangeText={setWorkoutTitle}
-              placeholder="e.g. Sunny Afternoon Run"
-              returnKeyType="next"
-            />
-
-            <AppTextInput
-              label="Notes"
-              value={workoutNotes}
-              onChangeText={setWorkoutNotes}
-              placeholder="How did the workout feel? Shoes, terrain..."
-              multiline
-              maxHeight={100}
-            />
-
-            <Text style={styles.inputLabel}>Visibility</Text>
-            <View style={styles.visibilityRow}>
-              {[
-                { key: ActivityVisibility.PUBLIC, label: 'Everyone', icon: 'globe-outline' as const },
-                { key: ActivityVisibility.FOLLOWERS, label: 'Followers', icon: 'people-outline' as const },
-                { key: ActivityVisibility.ONLY_ME, label: 'Only Me', icon: 'lock-closed-outline' as const },
-              ].map((item) => {
-                const selected = visibility === item.key;
-                return (
-                  <TouchableOpacity
-                    key={item.key}
-                    style={[styles.visibilityBtn, selected && styles.visibilityBtnActive]}
-                    onPress={() => setVisibility(item.key)}
-                  >
-                    <Ionicons
-                      name={item.icon}
-                      size={16}
-                      color={selected ? '#fff' : theme.colors.textMuted}
-                      style={{ marginRight: 4 }}
-                    />
-                    <Text style={[styles.visibilityText, selected && styles.visibilityTextActive]}>
-                      {item.label}
+              <KeyboardAwareScrollView
+                style={styles.modalScroll}
+                contentContainerStyle={styles.modalScrollContent}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                showsVerticalScrollIndicator={false}
+                bottomOffset={112}
+                extraKeyboardSpace={20}
+              >
+                <View style={styles.summaryStrip}>
+                  <View style={styles.summaryStat}>
+                    <Text style={styles.summaryStatVal} maxFontSizeMultiplier={1.3}>
+                      {distanceKm.toFixed(2)} km
                     </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+                    <Text style={styles.summaryStatLbl} maxFontSizeMultiplier={1.3}>
+                      Distance
+                    </Text>
+                  </View>
+                  <View style={styles.summaryDivider} />
+                  <View style={styles.summaryStat}>
+                    <Text style={styles.summaryStatVal} maxFontSizeMultiplier={1.3}>
+                      {formatTime(durationSec)}
+                    </Text>
+                    <Text style={styles.summaryStatLbl} maxFontSizeMultiplier={1.3}>
+                      Duration
+                    </Text>
+                  </View>
+                  <View style={styles.summaryDivider} />
+                  <View style={styles.summaryStat}>
+                    <Text style={styles.summaryStatVal} maxFontSizeMultiplier={1.3}>
+                      {isRide ? `${avgSpeedKmh.toFixed(1)} km/h` : `${formatPace(avgPaceSec)}`}
+                    </Text>
+                    <Text style={styles.summaryStatLbl} maxFontSizeMultiplier={1.3}>
+                      {isRide ? 'Avg Speed' : 'Avg Pace'}
+                    </Text>
+                  </View>
+                </View>
 
-            <View style={styles.modalActionRow}>
-              <TouchableOpacity
-                style={styles.discardBtn}
-                onPress={() => {
-                  setShowSaveModal(false);
-                  discardTracking();
-                  router.back();
+                <AppTextInput
+                  label="Title"
+                  value={workoutTitle}
+                  onChangeText={setWorkoutTitle}
+                  placeholder="e.g. Sunny Afternoon Run"
+                  returnKeyType="next"
+                />
+
+                <AppTextInput
+                  label="Notes"
+                  value={workoutNotes}
+                  onChangeText={setWorkoutNotes}
+                  placeholder="How did the workout feel? Shoes, terrain..."
+                  multiline
+                  minHeight={84}
+                  maxHeight={132}
+                />
+
+                <Text style={styles.inputLabel} maxFontSizeMultiplier={1.3}>
+                  Visibility
+                </Text>
+                <View style={styles.visibilityRow}>
+                  {[
+                    { key: ActivityVisibility.PUBLIC, label: 'Everyone', icon: 'globe-outline' as const },
+                    { key: ActivityVisibility.FOLLOWERS, label: 'Followers', icon: 'people-outline' as const },
+                    { key: ActivityVisibility.ONLY_ME, label: 'Only Me', icon: 'lock-closed-outline' as const },
+                  ].map((item) => {
+                    const selected = visibility === item.key;
+                    return (
+                      <TouchableOpacity
+                        key={item.key}
+                        style={[styles.visibilityBtn, selected && styles.visibilityBtnActive]}
+                        onPress={() => setVisibility(item.key)}
+                      >
+                        <Ionicons
+                          name={item.icon}
+                          size={16}
+                          color={selected ? '#fff' : theme.colors.textMuted}
+                          style={{ marginRight: 4 }}
+                        />
+                        <Text
+                          style={[styles.visibilityText, selected && styles.visibilityTextActive]}
+                          maxFontSizeMultiplier={1.3}
+                        >
+                          {item.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </KeyboardAwareScrollView>
+
+              <StickyActionBar
+                secondaryButton={{
+                  title: 'Discard',
+                  variant: 'outline',
+                  disabled: isSaving,
+                  onPress: () => {
+                    Alert.alert(
+                      'Discard Workout?',
+                      'Are you sure you want to permanently discard this recorded activity?',
+                      [
+                        { text: 'Keep Editing', style: 'cancel' },
+                        {
+                          text: 'Discard',
+                          style: 'destructive',
+                          onPress: () => {
+                            setShowSaveModal(false);
+                            discardTracking();
+                            router.back();
+                          },
+                        },
+                      ]
+                    );
+                  },
                 }}
-              >
-                <Text style={styles.discardBtnText}>Discard</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.saveBtn, isSaving && { opacity: 0.7 }]}
-                onPress={handleStopAndSave}
-                disabled={isSaving}
-              >
-                {isSaving ? (
-                  <ActivityIndicator color="#fff" />
-                ) : (
-                  <Text style={styles.saveBtnText}>Save Workout</Text>
-                )}
-              </TouchableOpacity>
+                primaryButton={{
+                  title: 'Save activity',
+                  onPress: handleStopAndSave,
+                  isLoading: isSaving,
+                  disabled: isSaving,
+                }}
+              />
             </View>
-          </View>
-        </KeyboardAvoidingView>
+          </KeyboardAvoidingView>
+        </KeyboardProvider>
       </Modal>
     </View>
   );
@@ -759,9 +836,56 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    padding: 24,
+    maxHeight: '90%',
     borderTopWidth: 1,
     borderColor: 'rgba(255,255,255,0.1)',
+    overflow: 'hidden',
+  },
+  modalHeader: {
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255,255,255,0.08)',
+  },
+  modalScroll: {
+    flexShrink: 1,
+  },
+  modalScrollContent: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 20,
+  },
+  summaryStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(255, 107, 53, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 107, 53, 0.25)',
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    marginBottom: 16,
+  },
+  summaryStat: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  summaryStatVal: {
+    color: theme.colors.text,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  summaryStatLbl: {
+    color: theme.colors.textMuted,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  summaryDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: 'rgba(255,255,255,0.12)',
   },
   modalHeading: {
     fontSize: 22,
@@ -771,7 +895,7 @@ const styles = StyleSheet.create({
   modalSubheading: {
     fontSize: 13,
     color: theme.colors.textMuted,
-    marginBottom: 20,
+    marginTop: 2,
   },
   inputLabel: {
     fontSize: 12,
@@ -780,20 +904,10 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     letterSpacing: 0.5,
   },
-  textInput: {
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    borderRadius: 10,
-    padding: 12,
-    color: theme.colors.text,
-    fontSize: 15,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
   visibilityRow: {
     flexDirection: 'row',
     gap: 8,
-    marginBottom: 24,
+    marginBottom: 8,
   },
   visibilityBtn: {
     flex: 1,
@@ -817,33 +931,5 @@ const styles = StyleSheet.create({
   },
   visibilityTextActive: {
     color: '#fff',
-  },
-  modalActionRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  discardBtn: {
-    flex: 1,
-    paddingVertical: 14,
-    alignItems: 'center',
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-  },
-  discardBtnText: {
-    color: theme.colors.textMuted,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  saveBtn: {
-    flex: 2,
-    paddingVertical: 14,
-    alignItems: 'center',
-    borderRadius: 12,
-    backgroundColor: theme.colors.primary,
-  },
-  saveBtnText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '800',
   },
 });

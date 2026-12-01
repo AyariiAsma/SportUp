@@ -1,7 +1,12 @@
 import {
   View, Text, StyleSheet, ScrollView, SafeAreaView, ActivityIndicator,
-  Alert, Platform, Share, TextInput, TouchableOpacity, KeyboardAvoidingView, Linking, RefreshControl
+  Alert, Platform, Share, TextInput, TouchableOpacity, Linking, RefreshControl
 } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  KeyboardAwareScrollView,
+  KeyboardToolbar,
+} from 'react-native-keyboard-controller';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -304,13 +309,17 @@ export default function EventDetailScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior="padding"
         style={{ flex: 1 }}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+        keyboardVerticalOffset={0}
       >
-        <ScrollView
+        <KeyboardAwareScrollView
           contentContainerStyle={styles.scroll}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          bottomOffset={28}
+          extraKeyboardSpace={24}
           refreshControl={
             <RefreshControl
               refreshing={isRefetching}
@@ -654,7 +663,7 @@ export default function EventDetailScreen() {
           </View>
 
           <View style={{ height: 100 }} />
-        </ScrollView>
+        </KeyboardAwareScrollView>
 
         {/* ── Bottom action bar ── */}
         <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, theme.spacing.md) }]}>
@@ -718,6 +727,7 @@ export default function EventDetailScreen() {
           )}
         </View>
       </KeyboardAvoidingView>
+      <KeyboardToolbar doneText="Done" />
 
       {/* Hidden flyer generator component */}
       <View style={{ position: 'absolute', top: -9999, left: -9999, opacity: 0 }} pointerEvents="none">

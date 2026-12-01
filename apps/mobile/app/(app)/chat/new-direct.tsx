@@ -9,9 +9,8 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
+import { KeyboardAvoidingView, KeyboardToolbar } from 'react-native-keyboard-controller';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
@@ -59,7 +58,7 @@ export default function NewDirectChatScreen() {
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
       >
         <View style={styles.body}>
           <AppTextInput
@@ -117,6 +116,7 @@ export default function NewDirectChatScreen() {
           )}
         </View>
       </KeyboardAvoidingView>
+      <KeyboardToolbar doneText="Done" />
     </SafeAreaView>
   );
 }

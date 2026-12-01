@@ -8,15 +8,19 @@ import {
   ActivityIndicator,
   Modal,
   Alert,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  KeyboardProvider,
+  KeyboardAvoidingView,
+  KeyboardAwareScrollView,
+} from 'react-native-keyboard-controller';
 import { useRouter } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../../../src/theme';
 import { AppTextInput } from '../../../src/components/common/AppTextInput';
+import { StickyActionBar } from '../../../src/components/common/StickyActionBar';
 import { analyticsService, AthleteGoalItem } from '../../../src/services/analytics.service';
 import { SportActivityType } from '@sportup/shared';
 import { format } from 'date-fns';
@@ -217,67 +221,83 @@ export default function GoalsScreen() {
 
       {/* Create Goal Modal */}
       <Modal visible={modalVisible} transparent animationType="slide" onRequestClose={() => setModalVisible(false)}>
-        <KeyboardAvoidingView
-          style={styles.modalOverlay}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHandle} />
-            <Text style={styles.modalTitle}>New Training Goal</Text>
+        <KeyboardProvider>
+          <KeyboardAvoidingView style={styles.modalOverlay} behavior="padding">
+            <View style={styles.modalSheet}>
+              <KeyboardAwareScrollView
+                contentContainerStyle={styles.modalScrollContent}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                showsVerticalScrollIndicator={false}
+                bottomOffset={104}
+                extraKeyboardSpace={16}
+              >
+                <View style={styles.modalHandle} />
+                <Text style={styles.modalTitle} maxFontSizeMultiplier={1.3}>
+                  New Training Goal
+                </Text>
 
-            <Text style={styles.inputLabel}>Period</Text>
-            <View style={styles.chipRow}>
-              {(['WEEKLY', 'MONTHLY', 'YEARLY'] as const).map((p) => (
-                <TouchableOpacity
-                  key={p}
-                  onPress={() => setPeriod(p)}
-                  style={[styles.chip, period === p && styles.chipActive]}
-                >
-                  <Text style={[styles.chipText, period === p && styles.chipTextActive]}>
-                    {GOAL_PERIOD_LABELS[p]}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+                <Text style={styles.inputLabel} maxFontSizeMultiplier={1.3}>
+                  Period
+                </Text>
+                <View style={styles.chipRow}>
+                  {(['WEEKLY', 'MONTHLY', 'YEARLY'] as const).map((p) => (
+                    <TouchableOpacity
+                      key={p}
+                      onPress={() => setPeriod(p)}
+                      style={[styles.chip, period === p && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, period === p && styles.chipTextActive]} maxFontSizeMultiplier={1.3}>
+                        {GOAL_PERIOD_LABELS[p]}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <Text style={styles.inputLabel} maxFontSizeMultiplier={1.3}>
+                  Goal Type
+                </Text>
+                <View style={styles.chipRow}>
+                  {(['DISTANCE_KM', 'DURATION_MIN', 'ACTIVITIES_COUNT'] as const).map((t) => (
+                    <TouchableOpacity
+                      key={t}
+                      onPress={() => setTargetType(t)}
+                      style={[styles.chip, targetType === t && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, targetType === t && styles.chipTextActive]} maxFontSizeMultiplier={1.3}>
+                        {t === 'DISTANCE_KM' ? 'Distance' : t === 'DURATION_MIN' ? 'Time' : 'Workouts'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <AppTextInput
+                  label={`Target (${targetType === 'DISTANCE_KM' ? 'km' : targetType === 'DURATION_MIN' ? 'minutes' : 'sessions'})`}
+                  placeholder="e.g. 50"
+                  keyboardType="numeric"
+                  value={targetValue}
+                  onChangeText={setTargetValue}
+                  returnKeyType="done"
+                />
+              </KeyboardAwareScrollView>
+
+              <StickyActionBar
+                secondaryButton={{
+                  title: 'Cancel',
+                  variant: 'outline',
+                  disabled: isPending,
+                  onPress: () => setModalVisible(false),
+                }}
+                primaryButton={{
+                  title: 'Create Goal',
+                  onPress: () => createGoal(),
+                  isLoading: isPending,
+                  disabled: isPending,
+                }}
+              />
             </View>
-
-            <Text style={styles.inputLabel}>Goal Type</Text>
-            <View style={styles.chipRow}>
-              {(['DISTANCE_KM', 'DURATION_MIN', 'ACTIVITIES_COUNT'] as const).map((t) => (
-                <TouchableOpacity
-                  key={t}
-                  onPress={() => setTargetType(t)}
-                  style={[styles.chip, targetType === t && styles.chipActive]}
-                >
-                  <Text style={[styles.chipText, targetType === t && styles.chipTextActive]}>
-                    {t === 'DISTANCE_KM' ? 'Distance' : t === 'DURATION_MIN' ? 'Time' : 'Workouts'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <AppTextInput
-              label={`Target (${targetType === 'DISTANCE_KM' ? 'km' : targetType === 'DURATION_MIN' ? 'minutes' : 'sessions'})`}
-              placeholder="e.g. 50"
-              keyboardType="numeric"
-              value={targetValue}
-              onChangeText={setTargetValue}
-              returnKeyType="done"
-            />
-
-            <View style={styles.modalActions}>
-              <TouchableOpacity onPress={() => setModalVisible(false)} style={styles.cancelBtn}>
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => createGoal()} style={styles.saveBtn} disabled={isPending}>
-                {isPending ? (
-                  <ActivityIndicator color="#fff" size="small" />
-                ) : (
-                  <Text style={styles.saveBtnText}>Create Goal</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
+          </KeyboardAvoidingView>
+        </KeyboardProvider>
       </Modal>
     </SafeAreaView>
   );
@@ -419,8 +439,11 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+    maxHeight: '85%',
+    overflow: 'hidden',
+  },
+  modalScrollContent: {
     padding: theme.spacing.lg,
-    paddingBottom: 40,
     gap: theme.spacing.sm,
   },
   modalHandle: {

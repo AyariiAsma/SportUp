@@ -1,5 +1,5 @@
 import { api } from './api';
-import { storage } from '../utils/storage';
+import { largeStorage } from '../utils/storage';
 import {
   SyncActivityInput,
   ActivityQueryInput,
@@ -92,9 +92,9 @@ export const activityService = {
 
   // ─── Offline Queue Management ────────────────────────────
 
-  async queueOfflineActivity(activity: SyncActivityInput): Promise<void> {
+  async queueOfflineActivity(activity: SyncActivityInput): Promise<boolean> {
     try {
-      const existingQueueRaw = await storage.getItem(OFFLINE_QUEUE_KEY);
+      const existingQueueRaw = await largeStorage.getItem(OFFLINE_QUEUE_KEY);
       const queue: SyncActivityInput[] = existingQueueRaw ? JSON.parse(existingQueueRaw) : [];
       
       // Avoid duplicate queue entries if same clientSessionId
@@ -104,16 +104,18 @@ export const activityService = {
 
       if (!alreadyQueued) {
         queue.push(activity);
-        await storage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+        await largeStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
       }
+      return true;
     } catch (err) {
       console.warn('Failed to save offline activity to queue', err);
+      return false;
     }
   },
 
   async getOfflineQueue(): Promise<SyncActivityInput[]> {
     try {
-      const existingQueueRaw = await storage.getItem(OFFLINE_QUEUE_KEY);
+      const existingQueueRaw = await largeStorage.getItem(OFFLINE_QUEUE_KEY);
       return existingQueueRaw ? JSON.parse(existingQueueRaw) : [];
     } catch {
       return [];
@@ -138,7 +140,7 @@ export const activityService = {
       }
     }
 
-    await storage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remainingQueue));
+    await largeStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remainingQueue));
     return { syncedCount, errors };
   },
 
@@ -146,7 +148,7 @@ export const activityService = {
 
   async saveActiveSessionSnapshot(snapshot: any): Promise<void> {
     try {
-      await storage.setItem(ACTIVE_WORKOUT_KEY, JSON.stringify(snapshot));
+      await largeStorage.setItem(ACTIVE_WORKOUT_KEY, JSON.stringify(snapshot));
     } catch (err) {
       console.warn('Failed to save workout backup snapshot', err);
     }
@@ -154,7 +156,7 @@ export const activityService = {
 
   async getActiveSessionSnapshot(): Promise<any | null> {
     try {
-      const raw = await storage.getItem(ACTIVE_WORKOUT_KEY);
+      const raw = await largeStorage.getItem(ACTIVE_WORKOUT_KEY);
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
@@ -163,7 +165,7 @@ export const activityService = {
 
   async clearActiveSessionSnapshot(): Promise<void> {
     try {
-      await storage.deleteItem(ACTIVE_WORKOUT_KEY);
+      await largeStorage.deleteItem(ACTIVE_WORKOUT_KEY);
     } catch {
       // silent
     }

@@ -1,8 +1,9 @@
 import {
   View, Text, StyleSheet, FlatList, ActivityIndicator, SafeAreaView,
   TouchableOpacity, Image, Alert, TextInput, Modal, ScrollView,
-  KeyboardAvoidingView, Platform
+  Platform
 } from 'react-native';
+import { KeyboardAvoidingView, KeyboardToolbar } from 'react-native-keyboard-controller';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { mediaService } from '../../../src/services/media.service';
@@ -479,9 +480,9 @@ export default function FeedScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior="padding"
         style={{ flex: 1 }}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+        keyboardVerticalOffset={0}
       >
         <View style={styles.header}>
           <Text style={styles.title}>Community Feed</Text>
@@ -511,6 +512,8 @@ export default function FeedScreen() {
               <PostCard post={item} currentUserId={user?.id || ''} />
             )}
             contentContainerStyle={styles.list}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             refreshing={isLoading}
             onRefresh={refetch}
             ListEmptyComponent={
@@ -541,6 +544,7 @@ export default function FeedScreen() {
           <Ionicons name="add" size={28} color="#fff" />
         </TouchableOpacity>
       </KeyboardAvoidingView>
+      <KeyboardToolbar doneText="Done" />
     </SafeAreaView>
   );
 }
@@ -577,7 +581,7 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 8,
   },
-  list: { padding: theme.spacing.md, paddingBottom: 80, flexGrow: 1 },
+  list: { padding: theme.spacing.md, paddingBottom: 96, flexGrow: 1 },
   postCard: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.border.radius.lg,

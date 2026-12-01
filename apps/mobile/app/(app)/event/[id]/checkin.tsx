@@ -7,10 +7,9 @@ import {
   ActivityIndicator,
   TextInput,
   Alert,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { KeyboardAvoidingView, KeyboardToolbar } from 'react-native-keyboard-controller';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
@@ -69,7 +68,7 @@ export default function EventCheckinScreen() {
         ) : (
           /* Participant View: Enter Token */
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior="padding"
             style={{ width: '100%' }}
           >
             <View style={styles.participantCard}>
@@ -107,6 +106,7 @@ export default function EventCheckinScreen() {
           </KeyboardAvoidingView>
         )}
       </View>
+      <KeyboardToolbar doneText="Done" />
     </SafeAreaView>
   );
 }

@@ -4,13 +4,14 @@ import {
   Text,
   StyleSheet,
   SafeAreaView,
-  ScrollView,
   TouchableOpacity,
   Alert,
   Switch,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  KeyboardAwareScrollView,
+} from 'react-native-keyboard-controller';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
@@ -26,6 +27,7 @@ import { sportService } from '../../../src/services/sport.service';
 import { activityService } from '../../../src/services/activity.service';
 import { SportSwitcherChips } from '../../../src/components/common/SportSwitcherChips';
 import { AppTextInput } from '../../../src/components/common/AppTextInput';
+import { StickyActionBar } from '../../../src/components/common/StickyActionBar';
 import { Button } from '../../../src/components/common/Button';
 
 function mapConfigToActivityType(cfg: SportConfig): SportActivityType {
@@ -245,9 +247,15 @@ export default function MultiSportTrackScreen() {
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
       >
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <KeyboardAwareScrollView
+          contentContainerStyle={styles.scroll}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          bottomOffset={selectedConfig.trackingMode !== 'GPS' ? 108 : 24}
+          extraKeyboardSpace={24}
+        >
         <View style={styles.modeBanner}>
           <Ionicons name={selectedConfig.icon as any} size={22} color={selectedConfig.color} />
           <View style={{ flex: 1 }}>
@@ -347,12 +355,6 @@ export default function MultiSportTrackScreen() {
               <Text style={styles.switchLabel}>Post to Community Feed</Text>
               <Switch value={postToFeed} onValueChange={setPostToFeed} trackColor={{ true: theme.colors.primary }} />
             </View>
-
-            <Button
-              title={saving ? 'Saving...' : 'Finish & Save Session'}
-              onPress={handleSaveTimer}
-              disabled={saving}
-            />
           </View>
         )}
 
@@ -400,15 +402,28 @@ export default function MultiSportTrackScreen() {
               <Text style={styles.switchLabel}>Post to Community Feed</Text>
               <Switch value={postToFeed} onValueChange={setPostToFeed} trackColor={{ true: theme.colors.primary }} />
             </View>
-
-            <Button
-              title={saving ? 'Saving...' : 'Save Match Result'}
-              onPress={handleSaveMatch}
-              disabled={saving}
-            />
           </View>
         )}
-      </ScrollView>
+      </KeyboardAwareScrollView>
+      {selectedConfig.trackingMode === 'TIMER' ? (
+        <StickyActionBar
+          primaryButton={{
+            title: 'Finish & Save Session',
+            onPress: handleSaveTimer,
+            isLoading: saving,
+            disabled: saving,
+          }}
+        />
+      ) : selectedConfig.trackingMode === 'MANUAL_SCORE' ? (
+        <StickyActionBar
+          primaryButton={{
+            title: 'Save Match Result',
+            onPress: handleSaveMatch,
+            isLoading: saving,
+            disabled: saving,
+          }}
+        />
+      ) : null}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

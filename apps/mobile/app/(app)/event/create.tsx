@@ -254,6 +254,25 @@ export default function CreateEventScreen() {
       }
       contentContainerStyle={styles.scroll}
     >
+      {step !== 3 && (
+        <View style={styles.liveEventPreview}>
+          <View style={styles.liveEventPreviewTop}>
+            <Text style={styles.liveEventBadge} maxFontSizeMultiplier={1.3}>
+              LIVE EVENT PREVIEW
+            </Text>
+            <Text style={styles.liveEventMeta} maxFontSizeMultiplier={1.3}>
+              {selectedSportObj?.name || 'Sport'} · {watchDistanceKm || 5} km
+            </Text>
+          </View>
+          <Text style={styles.liveEventTitle} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+            {watchTitle?.trim() || 'Untitled Event'}
+          </Text>
+          <Text style={styles.liveEventSub} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+            {formattedDatePreview} · {formattedAddress}
+          </Text>
+        </View>
+      )}
+
       {step === 1 && (
         <View>
           <Text style={styles.pageTitle}>Create Run Activity</Text>
@@ -619,5 +638,40 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily.regular,
     color: theme.colors.textSecondary,
     lineHeight: 22,
+  },
+  liveEventPreview: {
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.border.radius.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 107, 53, 0.25)',
+    padding: theme.spacing.md,
+    marginBottom: theme.spacing.md,
+  },
+  liveEventPreviewTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  liveEventBadge: {
+    color: theme.colors.primary,
+    fontSize: 10,
+    fontFamily: theme.typography.fontFamily.bold,
+    letterSpacing: 0.8,
+  },
+  liveEventMeta: {
+    color: theme.colors.primary,
+    fontSize: theme.typography.size.xs,
+    fontWeight: '600',
+  },
+  liveEventTitle: {
+    color: theme.colors.text,
+    fontSize: theme.typography.size.md,
+    fontFamily: theme.typography.fontFamily.bold,
+    marginBottom: 2,
+  },
+  liveEventSub: {
+    color: theme.colors.textMuted,
+    fontSize: theme.typography.size.xs,
   },
 });

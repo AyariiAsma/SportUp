@@ -178,18 +178,64 @@ export default function CreatePostScreen() {
       footer={
         <StickyActionBar
           primaryButton={{
-            label: 'Preview Post →',
-            onPress: goToPreview,
+            label: 'Publish Post 🚀',
+            onPress: handleSubmit(onSubmit),
+            isLoading,
+            disabled: isLoading || (!watchContent?.trim() && !imageUri),
           }}
           secondaryButton={{
-            label: 'Cancel',
-            onPress: () => router.back(),
-            variant: 'ghost',
+            label: 'Preview',
+            onPress: goToPreview,
+            variant: 'outline',
+            disabled: isLoading,
           }}
         />
       }
       contentContainerStyle={styles.scroll}
     >
+      {/* Compact Live Preview visible while composing */}
+      <View style={styles.livePreviewBox}>
+        <View style={styles.livePreviewHeader}>
+          <Text style={styles.livePreviewBadge} maxFontSizeMultiplier={1.3}>
+            LIVE PREVIEW
+          </Text>
+          <Text style={styles.livePreviewMeta} maxFontSizeMultiplier={1.3}>
+            @{user?.username || 'you'}
+          </Text>
+        </View>
+        <Text
+          style={[
+            styles.livePreviewText,
+            !watchContent?.trim() && styles.livePreviewPlaceholder,
+          ]}
+          numberOfLines={3}
+          maxFontSizeMultiplier={1.3}
+        >
+          {watchContent?.trim()
+            ? watchContent
+            : 'Start typing below — your post updates live here...'}
+        </Text>
+        {imageUri || tags.length > 0 ? (
+          <View style={styles.livePreviewExtras}>
+            {imageUri ? (
+              <View style={styles.livePreviewThumbRow}>
+                <Image source={{ uri: imageUri }} style={styles.livePreviewThumb} />
+                <Text style={styles.livePreviewTagText} maxFontSizeMultiplier={1.3}>
+                  Photo attached
+                </Text>
+              </View>
+            ) : null}
+            {tags.slice(0, 3).map((t) => (
+              <View key={t.id} style={styles.livePreviewTagChip}>
+                <Text style={styles.livePreviewTagText} maxFontSizeMultiplier={1.3}>
+                  @{t.username}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </View>
+
       <Controller
         control={control}
         name="content"
@@ -314,4 +360,68 @@ const styles = StyleSheet.create({
   imagePreview: { width: '100%', height: 200, borderRadius: theme.border.radius.lg, marginBottom: theme.spacing.sm },
   removeImageBtn: { paddingVertical: theme.spacing.xs },
   removeText: { color: theme.colors.error, fontFamily: theme.typography.fontFamily.medium },
+  livePreviewBox: {
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.border.radius.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 107, 53, 0.25)',
+    padding: theme.spacing.md,
+    marginBottom: theme.spacing.lg,
+  },
+  livePreviewHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  livePreviewBadge: {
+    color: theme.colors.primary,
+    fontSize: 10,
+    fontFamily: theme.typography.fontFamily.bold,
+    letterSpacing: 0.8,
+  },
+  livePreviewMeta: {
+    color: theme.colors.textMuted,
+    fontSize: theme.typography.size.xs,
+  },
+  livePreviewText: {
+    color: theme.colors.text,
+    fontSize: theme.typography.size.sm,
+    lineHeight: 20,
+  },
+  livePreviewPlaceholder: {
+    color: theme.colors.textMuted,
+    fontStyle: 'italic',
+  },
+  livePreviewExtras: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+  },
+  livePreviewThumbRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    paddingRight: 8,
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  livePreviewThumb: {
+    width: 24,
+    height: 24,
+  },
+  livePreviewTagChip: {
+    backgroundColor: 'rgba(255,107,53,0.15)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+  },
+  livePreviewTagText: {
+    color: theme.colors.primary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
 });

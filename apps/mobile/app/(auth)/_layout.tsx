@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { useAuthStore } from '../../src/stores/auth.store';
 import { theme } from '../../src/theme';
 import { ActivityIndicator, View, StyleSheet } from 'react-native';
@@ -24,14 +25,16 @@ export default function AuthLayout() {
   }
 
   return (
-    <Stack screenOptions={{ 
-      headerShown: false,
-      contentStyle: { backgroundColor: theme.colors.background }
-    }}>
-      <Stack.Screen name="welcome" />
-      <Stack.Screen name="login" />
-      <Stack.Screen name="register" />
-    </Stack>
+    <KeyboardProvider>
+      <Stack screenOptions={{ 
+        headerShown: false,
+        contentStyle: { backgroundColor: theme.colors.background }
+      }}>
+        <Stack.Screen name="welcome" />
+        <Stack.Screen name="login" />
+        <Stack.Screen name="register" />
+      </Stack>
+    </KeyboardProvider>
   );
 }
 

@@ -71,6 +71,7 @@ export const AppTextInput = React.forwardRef<RNTextInput, AppTextInputProps>(
               Boolean(error) && styles.labelError,
               { textAlign: isRTL ? 'right' : 'left' },
             ]}
+            maxFontSizeMultiplier={1.3}
           >
             {label}
           </Text>
@@ -101,6 +102,7 @@ export const AppTextInput = React.forwardRef<RNTextInput, AppTextInputProps>(
                 textAlignVertical: multiline ? 'top' : 'center',
               },
               multiline && {
+                height: '100%',
                 paddingTop: Platform.OS === 'ios' ? 12 : 8,
                 paddingBottom: Platform.OS === 'ios' ? 12 : 8,
               },
@@ -111,6 +113,7 @@ export const AppTextInput = React.forwardRef<RNTextInput, AppTextInputProps>(
             onChangeText={onChangeText}
             editable={editable}
             multiline={multiline}
+            scrollEnabled={Boolean(multiline)}
             maxFontSizeMultiplier={1.3}
             onContentSizeChange={(e) => {
               if (multiline) {

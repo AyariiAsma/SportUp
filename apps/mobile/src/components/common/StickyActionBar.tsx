@@ -1,6 +1,17 @@
-import React from 'react';
-import { View, StyleSheet, StyleProp, ViewStyle, Text, TouchableOpacity } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  StyleSheet,
+  StyleProp,
+  ViewStyle,
+  Text,
+  TouchableOpacity,
+  Keyboard,
+  Platform,
+  I18nManager,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { Button } from './Button';
 import { theme } from '../../theme';
 
@@ -21,6 +32,8 @@ export interface StickyActionBarProps {
   style?: StyleProp<ViewStyle>;
   containerStyle?: StyleProp<ViewStyle>;
   includeSafeAreaBottom?: boolean;
+  showKeyboardDoneBar?: boolean;
+  doneLabel?: string;
 }
 
 export function StickyActionBar({
@@ -30,12 +43,54 @@ export function StickyActionBar({
   style,
   containerStyle,
   includeSafeAreaBottom = true,
+  showKeyboardDoneBar = true,
+  doneLabel = 'Done',
 }: StickyActionBarProps) {
   const insets = useSafeAreaInsets();
-  const bottomInset = includeSafeAreaBottom ? Math.max(insets.bottom, 12) : 12;
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardOpen(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  // When the software keyboard is open, bottom navigation/safe-area inset is covered by the keyboard.
+  const bottomInset = keyboardOpen
+    ? 8
+    : includeSafeAreaBottom
+      ? Math.max(insets.bottom, 12)
+      : 12;
 
   return (
     <View style={[styles.wrapper, { paddingBottom: bottomInset }, containerStyle]}>
+      {showKeyboardDoneBar && keyboardOpen ? (
+        <View
+          style={[
+            styles.doneRow,
+            { justifyContent: I18nManager.isRTL ? 'flex-start' : 'flex-end' },
+          ]}
+        >
+          <TouchableOpacity
+            onPress={() => Keyboard.dismiss()}
+            style={styles.doneButton}
+            hitSlop={{ top: 8, bottom: 8, left: 12, right: 12 }}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss keyboard"
+          >
+            <Ionicons name="chevron-down" size={16} color={theme.colors.primary} />
+            <Text style={styles.doneText} maxFontSizeMultiplier={1.3}>
+              {doneLabel}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       <View style={[styles.contentRow, style]}>
         {secondaryButton ? (
           <Button
@@ -76,6 +131,28 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3,
     shadowRadius: 6,
     elevation: 8,
+  },
+  doneRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingBottom: 6,
+    marginBottom: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#223147',
+  },
+  doneButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: theme.border.radius.round,
+    backgroundColor: 'rgba(255, 107, 53, 0.14)',
+  },
+  doneText: {
+    color: theme.colors.primary,
+    fontSize: theme.typography.size.xs,
+    fontWeight: '700',
   },
   contentRow: {
     flexDirection: 'row',

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { useAuthStore } from '../../src/stores/auth.store';
 import { useLocationStore } from '../../src/stores/location.store';
 import { useOnboardingStore } from '../../src/stores/onboarding.store';
@@ -72,12 +73,14 @@ export default function AppLayout() {
   }
 
   return (
-    <Stack screenOptions={{ 
-      headerShown: false,
-      contentStyle: { backgroundColor: theme.colors.background }
-    }}>
-      <Stack.Screen name="(tabs)" />
-    </Stack>
+    <KeyboardProvider>
+      <Stack screenOptions={{ 
+        headerShown: false,
+        contentStyle: { backgroundColor: theme.colors.background }
+      }}>
+        <Stack.Screen name="(tabs)" />
+      </Stack>
+    </KeyboardProvider>
   );
 }
 
