@@ -219,38 +219,61 @@ export async function runRoutes(app: FastifyInstance) {
 
     // ─── Auto-post to Feed ───────────────────────────────────
     if (body.visibility !== 'ONLY_ME') {
-      try {
-        await prisma.post.create({
-          data: {
-            authorId: userId,
-            sportId: body.sportId ?? null,
-            runSessionId: runSession.id,
-            category: 'ACHIEVEMENT',
-            content: body.title || 'Completed an activity',
-            activityCardData: {
-              title: body.title,
-              sportType: body.sportType,
-              trackingMode: body.trackingMode,
-              distanceKm,
-              durationSec,
-              avgPaceSec: Math.round(body.avgPaceSec),
-              avgSpeedKmh,
-              elevationGainM: body.elevationGainM,
-              calories: body.calories,
-              metadata: body.metadata,
-            } as any,
-          },
-        });
-      } catch (err) {
-        app.log.warn({ err }, 'Auto-post feed error');
+      const { resolveSportByIdOrName, sportSlugFromActivityType } = await import(
+        '../../lib/sportResolver'
+      );
+      const resolvedFeedSport =
+        (await resolveSportByIdOrName(
+          prisma,
+          body.sportId || sportSlugFromActivityType(body.sportType)
+        )) || (await resolveSportByIdOrName(prisma, 'general'));
+
+      if (resolvedFeedSport) {
+        try {
+          await prisma.post.create({
+            data: {
+              authorId: userId,
+              sportId: resolvedFeedSport.id,
+              runSessionId: runSession.id,
+              category: 'ACHIEVEMENT',
+              content: body.title || 'Completed an activity',
+              activityCardData: {
+                title: body.title,
+                sportType: body.sportType,
+                trackingMode: body.trackingMode,
+                distanceKm,
+                durationSec,
+                avgPaceSec: Math.round(body.avgPaceSec),
+                avgSpeedKmh,
+                elevationGainM: body.elevationGainM,
+                calories: body.calories,
+                metadata: body.metadata,
+              } as any,
+            },
+          });
+        } catch (err) {
+          app.log.warn({ err }, 'Auto-post feed error');
+        }
       }
 
       enqueueFollowerNotifications({
         actorId: userId,
         type: 'NEW_FOLLOWER_ACTIVITY',
-        title: 'New Activity Completed',
+        title: resolvedFeedSport
+          ? `New ${resolvedFeedSport.label} Activity Completed`
+          : 'New Activity Completed',
         body: `${body.title || 'Completed a workout'}`,
-        data: { runSessionId: runSession.id, userId },
+        data: {
+          runSessionId: runSession.id,
+          userId,
+          ...(resolvedFeedSport
+            ? {
+                sportId: resolvedFeedSport.id,
+                sportName: resolvedFeedSport.name,
+                sportLabel: resolvedFeedSport.label,
+              }
+            : {}),
+        },
       });
     }
 

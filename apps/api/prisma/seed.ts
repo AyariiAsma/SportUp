@@ -1,12 +1,12 @@
 import { PrismaClient } from '@prisma/client';
-import { SPORT_LIST } from '@sportup/shared';
+import { POST_CATEGORY_SPORTS } from '@sportup/shared';
 
 const prisma = new PrismaClient();
 
 async function main() {
   console.log('🌱 Seeding database...');
 
-  for (const cfg of SPORT_LIST) {
+  for (const cfg of POST_CATEGORY_SPORTS) {
     await prisma.sport.upsert({
       where: { name: cfg.id },
       update: {

@@ -153,22 +153,40 @@ export const eventQuerySchema = z.object({
 
 // ─── Post Schemas ────────────────────────────────────────
 
-export const createPostSchema = z.object({
-  content: z.string().max(5000).optional(),
-  category: z.nativeEnum(PostCategory).default(PostCategory.GENERAL),
-  sportId: z.string().optional(),
-  eventId: z.string().optional(),
-  mediaIds: z.array(z.string()).max(10).optional(),
-  tags: z.array(z.string()).max(50).optional(),
-});
+export const createPostSchema = z
+  .object({
+    content: z.string().max(5000).optional(),
+    category: z.nativeEnum(PostCategory).default(PostCategory.GENERAL),
+    sportId: z.string().trim().min(1, 'Sport category is required').optional(),
+    eventId: z.string().optional(),
+    runSessionId: z.string().optional(),
+    activityId: z.string().optional(),
+    mediaIds: z.array(z.string()).max(10).optional(),
+    tags: z.array(z.string()).max(50).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.eventId && !data.runSessionId && !data.activityId && !data.sportId?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['sportId'],
+        message: 'Sport category is required',
+      });
+    }
+  });
 
 export const postQuerySchema = z.object({
   sportId: z.string().optional(),
+  cursor: z.string().optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 
-export const updatePostSchema = createPostSchema.partial();
+export const updatePostSchema = z.object({
+  content: z.string().max(5000).optional(),
+  category: z.nativeEnum(PostCategory).optional(),
+  sportId: z.string().trim().min(1, 'Sport category cannot be empty').optional(),
+  mediaIds: z.array(z.string()).max(10).optional(),
+});
 
 // ─── Comment Schemas ─────────────────────────────────────
 

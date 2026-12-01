@@ -9,14 +9,17 @@ import {
 } from '@sportup/shared';
 import { enqueueFollowerNotifications } from '../../lib/jobs';
 import { sendExpoPushBatch } from '../../lib/push';
+import {
+  resolveSportByIdOrName,
+  sportSlugFromActivityType,
+} from '../../lib/sportResolver';
 
 export async function postRoutes(app: FastifyInstance) {
   // ─── Feed ──────────────────────────────────────────────
 
   app.get('/', async (request, reply) => {
     const query = postQuerySchema.parse(request.query);
-    const { page, limit, sportId } = query;
-    const skip = (page - 1) * limit;
+    const { page, limit, sportId, cursor } = query;
 
     let currentUserId: string | null = null;
     try {
@@ -27,14 +30,19 @@ export async function postRoutes(app: FastifyInstance) {
     }
 
     const where: any = { isPublic: true };
-    if (sportId) where.sportId = sportId;
+    if (sportId) {
+      const resolvedSport = await resolveSportByIdOrName(prisma, sportId);
+      where.sportId = resolvedSport ? resolvedSport.id : sportId;
+    }
 
-    const [posts, total] = await Promise.all([
+    const [rows, total] = await Promise.all([
       prisma.post.findMany({
         where,
-        skip,
-        take: limit,
-        orderBy: { createdAt: 'desc' },
+        ...(cursor
+          ? { cursor: { id: cursor }, skip: 1 }
+          : { skip: (page - 1) * limit }),
+        take: limit + 1,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         include: {
           author: {
             select: { id: true, name: true, username: true, avatar: true },
@@ -44,7 +52,7 @@ export async function postRoutes(app: FastifyInstance) {
             select: { id: true, title: true, startAt: true, locationName: true, sport: true },
           },
           runSession: {
-            select: { id: true, title: true, distanceKm: true, durationSec: true, sportType: true, metadata: true },
+            select: { id: true, title: true, distanceKm: true, durationSec: true, sportType: true, sportId: true, metadata: true },
           },
           media: true,
           _count: { select: { likes: true, comments: true } },
@@ -58,9 +66,13 @@ export async function postRoutes(app: FastifyInstance) {
       prisma.post.count({ where }),
     ]);
 
+    const hasMore = rows.length > limit;
+    const posts = hasMore ? rows.slice(0, limit) : rows;
+    const nextCursor = hasMore && posts.length > 0 ? posts[posts.length - 1].id : null;
+
     // Check if current user liked each post
     let likedPostIds: Set<string> = new Set();
-    if (currentUserId) {
+    if (currentUserId && posts.length > 0) {
       const likes = await prisma.like.findMany({
         where: {
           userId: currentUserId,
@@ -85,6 +97,8 @@ export async function postRoutes(app: FastifyInstance) {
         limit,
         total,
         totalPages: Math.ceil(total / limit),
+        nextCursor,
+        hasMore,
       },
     });
   });
@@ -102,13 +116,59 @@ export async function postRoutes(app: FastifyInstance) {
       });
     }
 
+    const linkedRunId = body.runSessionId || body.activityId;
+    let resolvedSport: Awaited<ReturnType<typeof resolveSportByIdOrName>> = null;
+    let finalEventId: string | null = null;
+    let finalRunSessionId: string | null = null;
+
+    if (linkedRunId) {
+      const runSession = await prisma.runSession.findUnique({
+        where: { id: linkedRunId },
+        select: { id: true, sportId: true, sportType: true },
+      });
+      if (!runSession) {
+        return reply.status(404).send({
+          success: false,
+          message: 'Linked activity not found',
+        });
+      }
+      finalRunSessionId = runSession.id;
+      resolvedSport = await resolveSportByIdOrName(
+        prisma,
+        runSession.sportId || sportSlugFromActivityType(runSession.sportType)
+      );
+    } else if (body.eventId) {
+      const event = await prisma.event.findUnique({
+        where: { id: body.eventId },
+        select: { id: true, sportId: true },
+      });
+      if (!event) {
+        return reply.status(404).send({
+          success: false,
+          message: 'Linked event not found',
+        });
+      }
+      finalEventId = event.id;
+      resolvedSport = await resolveSportByIdOrName(prisma, event.sportId);
+    } else if (body.sportId) {
+      resolvedSport = await resolveSportByIdOrName(prisma, body.sportId);
+    }
+
+    if (!resolvedSport) {
+      return reply.status(400).send({
+        success: false,
+        message: 'Valid sport category is required',
+      });
+    }
+
     const post = await prisma.post.create({
       data: {
         authorId,
         content: body.content,
         category: body.category,
-        sportId: body.sportId ?? null,
-        eventId: body.eventId ?? null,
+        sportId: resolvedSport.id,
+        eventId: finalEventId,
+        runSessionId: finalRunSessionId,
         tags: body.tags && body.tags.length > 0 ? {
           create: body.tags.map(userId => ({ userId }))
         } : undefined,
@@ -119,7 +179,10 @@ export async function postRoutes(app: FastifyInstance) {
         },
         sport: true,
         event: {
-          select: { id: true, title: true, startAt: true, locationName: true },
+          select: { id: true, title: true, startAt: true, locationName: true, sport: true },
+        },
+        runSession: {
+          select: { id: true, title: true, distanceKm: true, durationSec: true, sportType: true, sportId: true },
         },
         media: true,
         tags: {
@@ -156,8 +219,8 @@ export async function postRoutes(app: FastifyInstance) {
             userId: u.id,
             type: 'POST_MENTION',
             title: 'You were mentioned',
-            body: `${post.author.name} mentioned you in a post`,
-            data: { postId: post.id, userId: authorId },
+            body: `${post.author.name} mentioned you in a ${post.sport.label} post`,
+            data: { postId: post.id, userId: authorId, sportId: post.sport.id, sportName: post.sport.name },
           })),
         }).catch(() => {});
         sendExpoPushBatch(
@@ -166,20 +229,26 @@ export async function postRoutes(app: FastifyInstance) {
             .map((u) => ({
               to: u.expoPushToken!,
               title: 'You were mentioned',
-              body: `${post.author.name} mentioned you in a post`,
-              data: { postId: post.id },
+              body: `${post.author.name} mentioned you in a ${post.sport.label} post`,
+              data: { postId: post.id, sportId: post.sport.id },
             }))
         ).catch(() => {});
       }
     }
 
-    // Async follower notification (non-blocking)
+    // Async follower notification including the post's sport (non-blocking)
     enqueueFollowerNotifications({
       actorId: authorId,
       type: 'NEW_FOLLOWER_POST',
-      title: `${post.author.name} shared a post`,
-      body: (body.content ?? 'Shared a new post').slice(0, 120),
-      data: { postId: post.id, userId: authorId },
+      title: `${post.author.name} posted in ${post.sport.label}`,
+      body: (body.content ?? `Shared a new ${post.sport.label} post`).slice(0, 120),
+      data: {
+        postId: post.id,
+        userId: authorId,
+        sportId: post.sport.id,
+        sportName: post.sport.name,
+        sportLabel: post.sport.label,
+      },
     });
 
     return reply.status(201).send({ success: true, data: post });
@@ -254,13 +323,23 @@ export async function postRoutes(app: FastifyInstance) {
       return reply.status(403).send({ success: false, message: 'Not authorized' });
     }
 
-    const updated = await prisma.post.update({
-      where: { id },
-      data: {
-        content: body.content !== undefined ? body.content : undefined,
-        category: body.category !== undefined ? body.category : undefined,
-      },
-    });
+    let nextSportId: string | undefined;
+    if (body.sportId !== undefined) {
+      const requestedSport = await resolveSportByIdOrName(prisma, body.sportId);
+      if (!requestedSport) {
+        return reply.status(400).send({
+          success: false,
+          message: 'Invalid sport category',
+        });
+      }
+      if ((post.runSessionId || post.eventId) && requestedSport.id !== post.sportId) {
+        return reply.status(400).send({
+          success: false,
+          message: 'Sport category is locked for posts linked to an activity or event',
+        });
+      }
+      nextSportId = requestedSport.id;
+    }
 
     if (body.mediaIds !== undefined) {
       await prisma.media.deleteMany({ where: { postId: id } });
@@ -271,6 +350,27 @@ export async function postRoutes(app: FastifyInstance) {
         });
       }
     }
+
+    const updated = await prisma.post.update({
+      where: { id },
+      data: {
+        content: body.content !== undefined ? body.content : undefined,
+        category: body.category !== undefined ? body.category : undefined,
+        sportId: nextSportId,
+      },
+      include: {
+        author: {
+          select: { id: true, name: true, username: true, avatar: true },
+        },
+        sport: true,
+        media: true,
+        tags: {
+          include: {
+            user: { select: { id: true, name: true, username: true } },
+          },
+        },
+      },
+    });
 
     return reply.send({ success: true, data: updated });
   });

@@ -34,10 +34,22 @@ export interface PostTag {
   };
 }
 
+export interface PostSport {
+  id: string;
+  name: string;
+  label: string;
+  icon?: string;
+  color?: string;
+}
+
 export interface Post {
   id: string;
   content?: string;
   category: string;
+  sportId: string;
+  sport?: PostSport | null;
+  eventId?: string | null;
+  runSessionId?: string | null;
   authorId: string;
   author: PostAuthor;
   media: PostMedia[];
@@ -66,16 +78,29 @@ export const postService = {
   async getFeed(
     page = 1,
     limit = 20,
-    sportId?: string | null
-  ): Promise<{ posts: Post[]; total: number; totalPages: number }> {
-    const response = await api.get<ApiResponse<Post[]>>('/posts', {
-      params: { page, limit, ...(sportId ? { sportId } : {}) },
+    sportId?: string | null,
+    cursor?: string | null
+  ): Promise<{
+    posts: Post[];
+    total: number;
+    totalPages: number;
+    nextCursor: string | null;
+    hasMore: boolean;
+  }> {
+    const response = await api.get<ApiResponse<Post[]>>('/feed', {
+      params: {
+        limit,
+        ...(cursor ? { cursor } : { page }),
+        ...(sportId ? { sportId } : {}),
+      },
     });
     const data = response.data as any;
     return {
       posts: data.data || [],
       total: data.pagination?.total || 0,
       totalPages: data.pagination?.totalPages || 1,
+      nextCursor: data.pagination?.nextCursor ?? null,
+      hasMore: Boolean(data.pagination?.hasMore),
     };
   },
 
@@ -83,19 +108,32 @@ export const postService = {
     content: string,
     mediaIds?: string[],
     tags?: string[],
-    sportId?: string
+    sportId?: string,
+    links?: { eventId?: string; runSessionId?: string; activityId?: string }
   ): Promise<Post> {
     const response = await api.post<ApiResponse<Post>>('/posts', {
       content,
       mediaIds,
       tags,
       ...(sportId ? { sportId } : {}),
+      ...(links?.eventId ? { eventId: links.eventId } : {}),
+      ...(links?.runSessionId ? { runSessionId: links.runSessionId } : {}),
+      ...(links?.activityId ? { activityId: links.activityId } : {}),
     });
     return response.data.data;
   },
 
-  async updatePost(id: string, content: string, mediaIds?: string[]): Promise<Post> {
-    const response = await api.put<ApiResponse<Post>>(`/posts/${id}`, { content, mediaIds });
+  async updatePost(
+    id: string,
+    content: string,
+    mediaIds?: string[],
+    sportId?: string
+  ): Promise<Post> {
+    const response = await api.put<ApiResponse<Post>>(`/posts/${id}`, {
+      content,
+      mediaIds,
+      ...(sportId ? { sportId } : {}),
+    });
     return response.data.data;
   },
 

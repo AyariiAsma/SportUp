@@ -375,8 +375,8 @@ model Post {
   author    User         @relation(fields: [authorId], references: [id])
   content   String?
   category  PostCategory @default(GENERAL)
-  sportId   String?
-  sport     Sport?       @relation(fields: [sportId], references: [id], onDelete: SetNull)
+  sportId   String
+  sport     Sport        @relation(fields: [sportId], references: [id])
   isPublic  Boolean      @default(true)
   media     Media[]
   likes     Like[]
@@ -392,6 +392,7 @@ model Post {
 
   @@index([authorId])
   @@index([sportId])
+  @@index([sportId, createdAt])
   @@index([category])
   @@index([createdAt])
   @@map("posts")

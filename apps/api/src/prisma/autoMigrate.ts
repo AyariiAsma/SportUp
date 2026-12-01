@@ -1,7 +1,7 @@
 import { execSync } from 'child_process';
 import path from 'path';
 import { prisma } from './client';
-import { SPORT_LIST } from '@sportup/shared';
+import { backfillNullPostSports, ensureAllSportsSeeded } from '../lib/sportResolver';
 
 export async function autoMigrate() {
   console.log('🔄 Checking and auto-migrating database schema...');
@@ -62,6 +62,14 @@ export async function autoMigrate() {
     console.warn('⚠️ Raw SQL column add warning:', sqlErr.message);
   }
 
+  // Step 1b: Seed sports & backfill any existing posts without sportId before enforcing NOT NULL
+  try {
+    await backfillNullPostSports(prisma);
+    console.log('✅ Sports seeded and post categories backfilled');
+  } catch (backfillErr: any) {
+    console.warn('⚠️ Post sport backfill warning:', backfillErr.message);
+  }
+
   // Step 2: Run prisma db push via CLI to synchronize full schema
   try {
     const schemaPath = path.resolve(__dirname, '../../prisma/schema.prisma');
@@ -77,36 +85,7 @@ export async function autoMigrate() {
 
   // Step 3: Seed sports
   try {
-    for (const cfg of SPORT_LIST) {
-      await prisma.sport.upsert({
-        where: { name: cfg.id },
-        update: {
-          label: cfg.name,
-          icon: cfg.icon,
-          color: cfg.color,
-          trackingMode: cfg.trackingMode,
-          metadata: {
-            metrics: cfg.metrics,
-            eventExtraFields: cfg.eventExtraFields,
-            partnerFields: cfg.partnerFields,
-            filters: cfg.filters,
-          } as any,
-        },
-        create: {
-          name: cfg.id,
-          label: cfg.name,
-          icon: cfg.icon,
-          color: cfg.color,
-          trackingMode: cfg.trackingMode,
-          metadata: {
-            metrics: cfg.metrics,
-            eventExtraFields: cfg.eventExtraFields,
-            partnerFields: cfg.partnerFields,
-            filters: cfg.filters,
-          } as any,
-        },
-      });
-    }
+    await ensureAllSportsSeeded(prisma);
     console.log('✅ Auto-seed sports completed');
   } catch (seedErr: any) {
     console.warn('⚠️ Auto-seed sports warning:', seedErr.message);

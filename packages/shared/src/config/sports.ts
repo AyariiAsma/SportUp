@@ -10,7 +10,8 @@ export type SportId =
   | 'basketball'
   | 'tennis_padel'
   | 'swimming'
-  | 'yoga_fitness';
+  | 'yoga_fitness'
+  | 'general';
 
 export interface SportFieldDef {
   key: string;
@@ -48,7 +49,7 @@ export interface SportConfig {
   filters: SportFilterDef[];
 }
 
-export const SPORT_REGISTRY: Record<SportId, SportConfig> = {
+export const SPORT_REGISTRY: Record<Exclude<SportId, 'general'>, SportConfig> = {
   running: {
     id: 'running',
     name: 'Running',
@@ -277,10 +278,27 @@ export const SPORT_REGISTRY: Record<SportId, SportConfig> = {
 
 export const SPORT_LIST: SportConfig[] = Object.values(SPORT_REGISTRY);
 
+export const GENERAL_SPORT_CONFIG: SportConfig = {
+  id: 'general',
+  name: 'General',
+  icon: 'chatbubble-ellipses',
+  color: '#64748B',
+  trackingMode: 'TIMER',
+  metrics: [],
+  eventExtraFields: [],
+  eventExtraSchema: z.object({}),
+  partnerFields: [],
+  filters: [],
+};
+
+/** Full list of categories selectable on community feed posts and seeded in the database. */
+export const POST_CATEGORY_SPORTS: SportConfig[] = [...SPORT_LIST, GENERAL_SPORT_CONFIG];
+
 export function getSportConfig(sportIdOrName?: string | null): SportConfig {
   if (!sportIdOrName) return SPORT_REGISTRY.running;
   const raw = sportIdOrName.toLowerCase().replace(/[\s/-]+/g, '_');
-  if (raw in SPORT_REGISTRY) return SPORT_REGISTRY[raw as SportId];
+  if (raw === 'general') return GENERAL_SPORT_CONFIG;
+  if (raw in SPORT_REGISTRY) return SPORT_REGISTRY[raw as Exclude<SportId, 'general'>];
   if (raw === 'tennis' || raw === 'padel') return SPORT_REGISTRY.tennis_padel;
   if (raw === 'yoga' || raw === 'fitness') return SPORT_REGISTRY.yoga_fitness;
   return SPORT_REGISTRY.running;

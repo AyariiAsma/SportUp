@@ -2,18 +2,22 @@ import {
   View, Text, StyleSheet, SafeAreaView, TouchableOpacity, Image, Alert,
   ScrollView
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useForm, Controller } from 'react-hook-form';
+import { Ionicons } from '@expo/vector-icons';
+import { getSportConfig } from '@sportup/shared';
 import { theme } from '../../../src/theme';
-import { Button } from '../../../src/components/common/Button';
-import { AppTextInput, FormScreen, StickyActionBar } from '../../../src/components/common';
+import { AppTextInput, FormScreen, StickyActionBar, SportSwitcherChips } from '../../../src/components/common';
 import { postService, resolveMediaUrl } from '../../../src/services/post.service';
 import { mediaService } from '../../../src/services/media.service';
+import { sportService } from '../../../src/services/sport.service';
+import { eventService } from '../../../src/services/event.service';
+import { activityService } from '../../../src/services/activity.service';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { UserTagInput } from '../../../src/components/common/UserTagInput';
-import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 interface CreatePostForm {
   content: string;
@@ -23,12 +27,95 @@ type Step = 'compose' | 'preview';
 
 export default function CreatePostScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{
+    defaultSportId?: string;
+    sportId?: string;
+    eventId?: string;
+    activityId?: string;
+    runSessionId?: string;
+  }>();
+  const linkedEventId = params.eventId || undefined;
+  const linkedActivityId = params.runSessionId || params.activityId || undefined;
+  const isSportLocked = Boolean(linkedEventId || linkedActivityId);
+
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [step, setStep] = useState<Step>('compose');
+  const [selectedSportId, setSelectedSportId] = useState<string | null>(
+    params.sportId || params.defaultSportId || null
+  );
   const [tags, setTags] = useState<Array<{ id: string; name: string; username: string; avatar?: string | null }>>([]);
+
+  const { data: sports = [] } = useQuery({
+    queryKey: ['sports'],
+    queryFn: () => sportService.getSports(),
+  });
+
+  const { data: linkedEvent } = useQuery({
+    queryKey: ['event', linkedEventId],
+    queryFn: () => eventService.getEventById(linkedEventId!),
+    enabled: Boolean(linkedEventId),
+  });
+
+  const { data: linkedActivity } = useQuery({
+    queryKey: ['activity-detail', linkedActivityId],
+    queryFn: () => activityService.getActivityDetails(linkedActivityId!),
+    enabled: Boolean(linkedActivityId),
+  });
+
+  // Resolve and lock linked sport when linked to event or activity;
+  // otherwise initialize from feed filter -> user's main sport -> General.
+  useEffect(() => {
+    if (linkedEvent?.sportId) {
+      setSelectedSportId(linkedEvent.sportId);
+      return;
+    }
+    if (linkedActivity) {
+      if (linkedActivity.sportId) {
+        setSelectedSportId(linkedActivity.sportId);
+        return;
+      }
+      const slug =
+        linkedActivity.sportType === 'RIDE'
+          ? 'cycling'
+          : linkedActivity.sportType === 'HIKE'
+            ? 'hiking'
+            : 'running';
+      const match = sports.find((s) => s.name.toLowerCase() === slug);
+      setSelectedSportId(match?.id || slug);
+      return;
+    }
+
+    if (selectedSportId || sports.length === 0) return;
+
+    const preferredFirst = user?.preferredSports?.[0];
+    const matchedPreferred = preferredFirst
+      ? sports.find(
+          (s) =>
+            s.id === preferredFirst ||
+            s.name.toLowerCase() === preferredFirst.toLowerCase()
+        )
+      : undefined;
+    const generalSport = sports.find((s) => s.name.toLowerCase() === 'general');
+
+    setSelectedSportId(matchedPreferred?.id || generalSport?.id || 'general');
+  }, [sports, linkedEvent, linkedActivity, user?.preferredSports]);
+
+  const activeSportMeta = useMemo(() => {
+    const found = sports.find(
+      (s) =>
+        s.id === selectedSportId ||
+        s.name.toLowerCase() === (selectedSportId || '').toLowerCase()
+    );
+    const cfg = getSportConfig(found?.name || selectedSportId || 'general');
+    return {
+      label: found?.label || cfg.name,
+      color: found?.color || cfg.color,
+      icon: cfg.icon,
+    };
+  }, [sports, selectedSportId]);
 
   const { control, handleSubmit, watch, formState: { errors } } = useForm<CreatePostForm>({
     defaultValues: { content: '' }
@@ -55,6 +142,10 @@ export default function CreatePostScreen() {
   };
 
   const goToPreview = () => {
+    if (!selectedSportId) {
+      Alert.alert('Category Required', 'Please select a sport category for your post.');
+      return;
+    }
     if (!watchContent?.trim() && !imageUri) {
       Alert.alert('Empty Post', 'Please add some text or an image before previewing.');
       return;
@@ -63,6 +154,10 @@ export default function CreatePostScreen() {
   };
 
   const onSubmit = async (data: CreatePostForm) => {
+    if (!selectedSportId) {
+      Alert.alert('Category Required', 'Please select a sport category before publishing.');
+      return;
+    }
     if (!data.content.trim() && !imageUri) {
       Alert.alert('Error', 'Please add some content or an image first.');
       return;
@@ -77,7 +172,16 @@ export default function CreatePostScreen() {
         mediaIds = [uploaded.id];
       }
 
-      await postService.createPost(data.content, mediaIds, tags.map(t => t.id));
+      await postService.createPost(
+        data.content,
+        mediaIds,
+        tags.map((t) => t.id),
+        selectedSportId,
+        {
+          eventId: linkedEventId,
+          runSessionId: linkedActivityId,
+        }
+      );
       queryClient.invalidateQueries({ queryKey: ['feed'] });
 
       Alert.alert('🎉 Posted!', 'Your post has been shared with the community!', [
@@ -114,9 +218,15 @@ export default function CreatePostScreen() {
                   <Text style={styles.avatarLetter}>{user?.name?.charAt(0) || '?'}</Text>
                 )}
               </View>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={styles.authorName}>{user?.name || 'You'}</Text>
                 <Text style={styles.authorMeta}>@{user?.username || 'you'} · just now</Text>
+              </View>
+              <View style={[styles.sportBadgePill, { borderColor: activeSportMeta.color }]}>
+                <Ionicons name={activeSportMeta.icon as any} size={12} color={activeSportMeta.color} />
+                <Text style={[styles.sportBadgePillText, { color: activeSportMeta.color }]}>
+                  {activeSportMeta.label}
+                </Text>
               </View>
             </View>
 
@@ -181,7 +291,7 @@ export default function CreatePostScreen() {
             label: 'Publish Post 🚀',
             onPress: handleSubmit(onSubmit),
             isLoading,
-            disabled: isLoading || (!watchContent?.trim() && !imageUri),
+            disabled: isLoading || !selectedSportId || (!watchContent?.trim() && !imageUri),
           }}
           secondaryButton={{
             label: 'Preview',
@@ -193,15 +303,45 @@ export default function CreatePostScreen() {
       }
       contentContainerStyle={styles.scroll}
     >
+      {/* Sport Category Selector (Required; locked if linked to activity/event) */}
+      <View style={styles.categoryHeaderRow}>
+        <Text style={styles.sectionTitleTop} maxFontSizeMultiplier={1.3}>
+          Category *
+        </Text>
+        {isSportLocked ? (
+          <View style={styles.lockedBadge}>
+            <Ionicons name="lock-closed" size={12} color={theme.colors.primary} />
+            <Text style={styles.lockedBadgeText} maxFontSizeMultiplier={1.3}>
+              Linked to {linkedEventId ? 'event' : 'activity'}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+      <SportSwitcherChips
+        showAll={false}
+        includeGeneral={true}
+        selectedSportId={selectedSportId}
+        sports={sports}
+        disabled={isSportLocked}
+        onSelect={(sportId) => {
+          if (sportId && !isSportLocked) {
+            setSelectedSportId(sportId);
+          }
+        }}
+      />
+
       {/* Compact Live Preview visible while composing */}
       <View style={styles.livePreviewBox}>
         <View style={styles.livePreviewHeader}>
           <Text style={styles.livePreviewBadge} maxFontSizeMultiplier={1.3}>
             LIVE PREVIEW
           </Text>
-          <Text style={styles.livePreviewMeta} maxFontSizeMultiplier={1.3}>
-            @{user?.username || 'you'}
-          </Text>
+          <View style={[styles.sportBadgePill, { borderColor: activeSportMeta.color }]}>
+            <Ionicons name={activeSportMeta.icon as any} size={11} color={activeSportMeta.color} />
+            <Text style={[styles.sportBadgePillText, { color: activeSportMeta.color }]} maxFontSizeMultiplier={1.3}>
+              {activeSportMeta.label}
+            </Text>
+          </View>
         </View>
         <Text
           style={[
@@ -423,5 +563,44 @@ const styles = StyleSheet.create({
     color: theme.colors.primary,
     fontSize: 11,
     fontWeight: '600',
+  },
+  categoryHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 2,
+  },
+  sectionTitleTop: {
+    fontSize: theme.typography.size.sm,
+    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.text,
+  },
+  lockedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 107, 53, 0.14)',
+  },
+  lockedBadgeText: {
+    color: theme.colors.primary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  sportBadgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+    borderWidth: 1,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+  },
+  sportBadgePillText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
 });

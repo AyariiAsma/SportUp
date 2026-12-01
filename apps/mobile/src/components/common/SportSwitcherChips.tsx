@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollView, TouchableOpacity, Text, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { SPORT_LIST, type SportConfig } from '@sportup/shared';
+import { POST_CATEGORY_SPORTS, SPORT_LIST, type SportConfig } from '@sportup/shared';
 import { theme } from '../../theme';
 
 export interface DbSportOption {
@@ -18,6 +18,8 @@ interface SportSwitcherChipsProps {
   sports?: DbSportOption[];
   onSelect: (sportId: string | null, config: SportConfig | null) => void;
   showAll?: boolean;
+  includeGeneral?: boolean;
+  disabled?: boolean;
 }
 
 export function SportSwitcherChips({
@@ -25,6 +27,8 @@ export function SportSwitcherChips({
   sports = [],
   onSelect,
   showAll = true,
+  includeGeneral = false,
+  disabled = false,
 }: SportSwitcherChipsProps) {
   const resolveDbId = (cfg: SportConfig): string => {
     const match = sports.find(
@@ -33,8 +37,10 @@ export function SportSwitcherChips({
     return match ? match.id : cfg.id;
   };
 
+  const options = includeGeneral ? POST_CATEGORY_SPORTS : SPORT_LIST;
+
   return (
-    <View style={styles.wrapper}>
+    <View style={[styles.wrapper, disabled && { opacity: 0.7 }]}>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -42,6 +48,7 @@ export function SportSwitcherChips({
       >
         {showAll && (
           <TouchableOpacity
+            disabled={disabled}
             onPress={() => onSelect(null, null)}
             style={[
               styles.chip,
@@ -64,7 +71,7 @@ export function SportSwitcherChips({
           </TouchableOpacity>
         )}
 
-        {SPORT_LIST.map((cfg) => {
+        {options.map((cfg) => {
           const targetId = resolveDbId(cfg);
           const isActive =
             selectedSportId === targetId || selectedSportId === cfg.id;
@@ -72,6 +79,7 @@ export function SportSwitcherChips({
           return (
             <TouchableOpacity
               key={cfg.id}
+              disabled={disabled}
               onPress={() => onSelect(targetId, cfg)}
               style={[
                 styles.chip,

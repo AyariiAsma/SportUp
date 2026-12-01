@@ -114,6 +114,44 @@ export async function buildServer() {
     }
   });
 
+  // ─── Global Error Handler ───────────────────────────
+  // Must be registered BEFORE route plugins so child scopes inherit it.
+
+  app.setErrorHandler((error, _request, reply) => {
+    app.log.error(error);
+
+    // Zod validation errors
+    if (error.name === 'ZodError') {
+      let issues: unknown = (error as any).issues;
+      if (!issues) {
+        try {
+          issues = JSON.parse(error.message);
+        } catch {
+          issues = [{ message: error.message }];
+        }
+      }
+      return reply.status(400).send({
+        success: false,
+        message: 'Validation error',
+        errors: issues,
+      });
+    }
+
+    // Prisma known errors
+    if (error.name === 'PrismaClientKnownRequestError') {
+      return reply.status(409).send({
+        success: false,
+        message: 'Database conflict',
+      });
+    }
+
+    const statusCode = error.statusCode || 500;
+    return reply.status(statusCode).send({
+      success: false,
+      message: statusCode === 500 ? 'Internal server error' : error.message,
+    });
+  });
+
   // ─── Routes ──────────────────────────────────────────
 
   await app.register(authRoutes, { prefix: '/api/v1/auth' });
@@ -121,6 +159,7 @@ export async function buildServer() {
   await app.register(sportRoutes, { prefix: '/api/v1/sports' });
   await app.register(eventRoutes, { prefix: '/api/v1/events' });
   await app.register(postRoutes, { prefix: '/api/v1/posts' });
+  await app.register(postRoutes, { prefix: '/api/v1/feed' });
   await app.register(mediaRoutes, { prefix: '/api/v1/media' });
   await app.register(notificationRoutes, { prefix: '/api/v1/notifications' });
   await app.register(reportRoutes, { prefix: '/api/v1/reports' });
@@ -139,35 +178,6 @@ export async function buildServer() {
   await app.register(chatRoutes, { prefix: '/api/v1' });
   await app.register(pointsRoutes, { prefix: '/api/v1/points' });
   await app.register(pointsRoutes, { prefix: '/api/v1' });
-
-  // ─── Global Error Handler ───────────────────────────
-
-  app.setErrorHandler((error, request, reply) => {
-    app.log.error(error);
-
-    // Zod validation errors
-    if (error.name === 'ZodError') {
-      return reply.status(400).send({
-        success: false,
-        message: 'Validation error',
-        errors: JSON.parse(error.message),
-      });
-    }
-
-    // Prisma known errors
-    if (error.name === 'PrismaClientKnownRequestError') {
-      return reply.status(409).send({
-        success: false,
-        message: 'Database conflict',
-      });
-    }
-
-    const statusCode = error.statusCode || 500;
-    return reply.status(statusCode).send({
-      success: false,
-      message: statusCode === 500 ? 'Internal server error' : error.message,
-    });
-  });
 
   return app;
 }

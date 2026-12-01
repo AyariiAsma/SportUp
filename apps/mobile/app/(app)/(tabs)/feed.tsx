@@ -7,7 +7,8 @@ import { KeyboardAvoidingView, KeyboardToolbar } from 'react-native-keyboard-con
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { mediaService } from '../../../src/services/media.service';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { getSportConfig } from '@sportup/shared';
 import { postService, type Post, type PostComment, resolveMediaUrl } from '../../../src/services/post.service';
 import { theme } from '../../../src/theme';
 import { Button } from '../../../src/components/common/Button';
@@ -15,7 +16,7 @@ import { formatDistanceToNow, differenceInHours } from 'date-fns';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { useState } from 'react';
 import { MentionTextInput, CommentText } from '../../../src/components/common/MentionTextInput';
-import { SportSwitcherChips } from '../../../src/components/common/SportSwitcherChips';
+import { SportSwitcherChips, type DbSportOption } from '../../../src/components/common/SportSwitcherChips';
 import { sportService } from '../../../src/services/sport.service';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -179,18 +180,31 @@ function CommentItem({
   );
 }
 
-function PostCard({ post, currentUserId }: { post: Post; currentUserId: string }) {
+function PostCard({
+  post,
+  currentUserId,
+  sports,
+}: {
+  post: Post;
+  currentUserId: string;
+  sports: DbSportOption[];
+}) {
   const queryClient = useQueryClient();
   const router = useRouter();
   const [showComments, setShowComments] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [editMode, setEditMode] = useState(false);
   const [editText, setEditText] = useState(post.content || '');
+  const [editSportId, setEditSportId] = useState<string>(post.sportId || post.sport?.id || '');
   const existingImage = post.media?.[0] ? resolveMediaUrl(post.media[0].url) : null;
   const [editImageUri, setEditImageUri] = useState<string | null>(existingImage);
   const [editImageRemoved, setEditImageRemoved] = useState(false);
   const [viewerImage, setViewerImage] = useState<string | null>(null);
   const isOwn = post.authorId === currentUserId;
+  const isSportLocked = Boolean(post.eventId || post.runSessionId);
+  const sportCfg = getSportConfig(post.sport?.name || 'general');
+  const sportColor = post.sport?.color || sportCfg.color;
+  const sportLabel = post.sport?.label || sportCfg.name;
   const timeAgo = formatDistanceToNow(new Date(post.createdAt), { addSuffix: true });
   // Recent = posted in the last 1 hour
   const isRecent = differenceInHours(new Date(), new Date(post.createdAt)) < 1;
@@ -209,6 +223,7 @@ function PostCard({ post, currentUserId }: { post: Post; currentUserId: string }
   const toggleEditMode = () => {
     if (!editMode) {
       setEditText(post.content || '');
+      setEditSportId(post.sportId || post.sport?.id || '');
       setEditImageUri(existingImage);
       setEditImageRemoved(false);
     }
@@ -239,11 +254,23 @@ function PostCard({ post, currentUserId }: { post: Post; currentUserId: string }
     } else if (editImageRemoved) {
       mediaIds = [];
     }
-    editMutation.mutate({ text: editText.trim(), mediaIds });
+    editMutation.mutate({
+      text: editText.trim(),
+      mediaIds,
+      sportId: !isSportLocked ? editSportId || undefined : undefined,
+    });
   };
 
   const editMutation = useMutation({
-    mutationFn: ({ text, mediaIds }: { text: string; mediaIds?: string[] }) => postService.updatePost(post.id, text, mediaIds),
+    mutationFn: ({
+      text,
+      mediaIds,
+      sportId,
+    }: {
+      text: string;
+      mediaIds?: string[];
+      sportId?: string;
+    }) => postService.updatePost(post.id, text, mediaIds, sportId),
     onSuccess: () => {
       setEditMode(false);
       queryClient.invalidateQueries({ queryKey: ['feed'] });
@@ -284,7 +311,15 @@ function PostCard({ post, currentUserId }: { post: Post; currentUserId: string }
           </View>
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <Text style={styles.authorName}>{post.author.name}</Text>
+          <View style={styles.authorTitleRow}>
+            <Text style={styles.authorName}>{post.author.name}</Text>
+            <View style={[styles.sportBadge, { borderColor: sportColor }]}>
+              <Ionicons name={sportCfg.icon as any} size={11} color={sportColor} />
+              <Text style={[styles.sportBadgeText, { color: sportColor }]} maxFontSizeMultiplier={1.3}>
+                {sportLabel}
+              </Text>
+            </View>
+          </View>
           <Text style={styles.authorMeta}>@{post.author.username} · {timeAgo}</Text>
         </View>
         {isOwn && (
@@ -310,6 +345,19 @@ function PostCard({ post, currentUserId }: { post: Post; currentUserId: string }
       {/* Content / Edit */}
       {editMode ? (
         <View style={styles.editBlock}>
+          <Text style={styles.editSportLabel} maxFontSizeMultiplier={1.3}>
+            {isSportLocked ? 'Category (locked to linked activity/event)' : 'Category'}
+          </Text>
+          <SportSwitcherChips
+            showAll={false}
+            includeGeneral={true}
+            selectedSportId={editSportId}
+            sports={sports}
+            disabled={isSportLocked}
+            onSelect={(id) => {
+              if (id && !isSportLocked) setEditSportId(id);
+            }}
+          />
           <TextInput
             style={styles.editInput}
             value={editText}
@@ -470,12 +518,29 @@ export default function FeedScreen() {
     queryFn: () => sportService.getSports(),
   });
 
-  const { data, isLoading, error, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isRefetching,
+    error,
+    refetch,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInfiniteQuery({
     queryKey: ['feed', selectedSportId],
-    queryFn: () => postService.getFeed(1, 20, selectedSportId),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => postService.getFeed(1, 20, selectedSportId, pageParam),
+    getNextPageParam: (lastPage) => lastPage.nextCursor || undefined,
   });
 
-  const posts = data?.posts || [];
+  const posts = data?.pages.flatMap((page) => page.posts) || [];
+
+  const openPostComposer = () =>
+    router.push({
+      pathname: '/(app)/post/create',
+      params: selectedSportId ? { defaultSportId: selectedSportId } : {},
+    } as any);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -491,6 +556,7 @@ export default function FeedScreen() {
         <SportSwitcherChips
           selectedSportId={selectedSportId}
           sports={sports}
+          includeGeneral={true}
           onSelect={(sportId) => setSelectedSportId(sportId)}
         />
 
@@ -509,13 +575,24 @@ export default function FeedScreen() {
             data={posts}
             keyExtractor={(item) => item.id}
             renderItem={({ item }) => (
-              <PostCard post={item} currentUserId={user?.id || ''} />
+              <PostCard post={item} currentUserId={user?.id || ''} sports={sports} />
             )}
             contentContainerStyle={styles.list}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
-            refreshing={isLoading}
+            refreshing={isRefetching && !isFetchingNextPage}
             onRefresh={refetch}
+            onEndReached={() => {
+              if (hasNextPage && !isFetchingNextPage) {
+                fetchNextPage();
+              }
+            }}
+            onEndReachedThreshold={0.4}
+            ListFooterComponent={
+              isFetchingNextPage ? (
+                <ActivityIndicator color={theme.colors.primary} style={{ marginVertical: 16 }} />
+              ) : null
+            }
             ListEmptyComponent={
               <View style={styles.empty}>
                 <View style={styles.emptyIconWrap}>
@@ -525,7 +602,7 @@ export default function FeedScreen() {
                 <Text style={styles.emptyText}>Share your runs, achievements, and tips with the community.</Text>
                 <TouchableOpacity
                   style={styles.emptyAction}
-                  onPress={() => router.push('/(app)/post/create')}
+                  onPress={openPostComposer}
                 >
                   <Ionicons name="add" size={16} color="#fff" />
                   <Text style={styles.emptyActionText}>Create a Post</Text>
@@ -538,7 +615,7 @@ export default function FeedScreen() {
         {/* Floating Action Button */}
         <TouchableOpacity
           style={styles.fab}
-          onPress={() => router.push('/(app)/post/create')}
+          onPress={openPostComposer}
           activeOpacity={0.85}
         >
           <Ionicons name="add" size={28} color="#fff" />
@@ -616,6 +693,32 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.sm,
   },
   editBlock: { marginVertical: theme.spacing.xs },
+  authorTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  sportBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 12,
+    borderWidth: 1,
+    backgroundColor: 'rgba(255,255,255,0.04)',
+  },
+  sportBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  editSportLabel: {
+    color: theme.colors.textMuted,
+    fontSize: theme.typography.size.xs,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
   editRow: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm, marginVertical: theme.spacing.xs },
   editInput: {
     backgroundColor: theme.colors.surfaceElevated,
