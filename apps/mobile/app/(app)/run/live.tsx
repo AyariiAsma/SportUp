@@ -144,11 +144,26 @@ export default function LiveRunScreen() {
     };
 
     try {
-      await activityService.syncActivity(payload);
+      const res = await activityService.syncActivity(payload);
       setIsSaving(false);
       setShowSaveModal(false);
-      Alert.alert('Workout Saved', 'Your activity was recorded successfully!');
-      router.back();
+      const ptsMsg =
+        res.pointsAwarded && res.pointsAwarded > 0
+          ? `\n\n⚡ +${res.pointsAwarded} points earned!`
+          : '';
+      Alert.alert(
+        'Workout Saved',
+        `Your activity was recorded successfully!${ptsMsg}`,
+        res.data?.id
+          ? [
+              {
+                text: 'View Breakdown',
+                onPress: () => router.replace(`/(app)/run/${res.data.id}` as any),
+              },
+              { text: 'Done', onPress: () => router.back() },
+            ]
+          : [{ text: 'OK', onPress: () => router.back() }]
+      );
     } catch {
       setIsSaving(false);
       setShowSaveModal(false);

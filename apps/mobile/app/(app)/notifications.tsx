@@ -18,7 +18,13 @@ function getNotificationIcon(type: string): { icon: IoniconName; color: string }
     case 'EVENT_UPDATE':
       return { icon: 'calendar-outline', color: theme.colors.primary };
     case 'PRESENCE_CONFIRMED':
+    case 'ATTENDANCE_CONFIRMED':
+    case 'EVENT_CHECKIN':
       return { icon: 'checkmark-circle-outline', color: theme.colors.success };
+    case 'POINTS_EARNED':
+      return { icon: 'sparkles-outline', color: theme.colors.tertiary };
+    case 'RANK_UP':
+      return { icon: 'trophy-outline', color: '#FBBF24' };
     case 'POST_LIKE':
       return { icon: 'heart-outline', color: '#E74C3C' };
     case 'POST_COMMENT':
@@ -101,9 +107,15 @@ export default function NotificationCenterScreen() {
           if (!item.read) {
             markReadMutation.mutate(item.id);
           }
-          const eventId = item.metadata?.eventId || item.data?.eventId;
-          if (eventId) {
-            router.push(`/(app)/event/${eventId}`);
+          const meta = item.metadata || item.data || {};
+          const activityId = meta.activityId || meta.runSessionId;
+          const eventId = meta.eventId;
+          if (activityId) {
+            router.push(`/(app)/run/${activityId}` as any);
+          } else if (meta.screen === 'points' || item.type === 'POINTS_EARNED' || item.type === 'RANK_UP') {
+            router.push('/(app)/points' as any);
+          } else if (eventId) {
+            router.push(`/(app)/event/${eventId}` as any);
           }
         }}
         activeOpacity={0.8}

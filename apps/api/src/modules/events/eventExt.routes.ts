@@ -7,6 +7,7 @@ import {
   AttendanceStatus,
 } from '@sportup/shared';
 import crypto from 'crypto';
+import { pointsService } from '../points/points.service';
 
 export const eventExtRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   // GET /events/:id/checkin-code - get or generate event QR checkin token (organizer only)
@@ -70,18 +71,22 @@ export const eventExtRoutes: FastifyPluginAsync = async (fastify: FastifyInstanc
     // Upsert participant attendance
     const participant = await prisma.eventParticipant.upsert({
       where: { eventId_userId: { eventId, userId: currentUserId } },
-      update: { attendance: AttendanceStatus.PRESENT },
+      update: { attendance: AttendanceStatus.PRESENT, attendanceAt: new Date(), pointsAwarded: 20 },
       create: {
         eventId,
         userId: currentUserId,
         attendance: AttendanceStatus.PRESENT,
+        attendanceAt: new Date(),
+        pointsAwarded: 20,
       },
     });
 
-    // Reward rank score +25 for event attendance
-    await prisma.user.update({
-      where: { id: currentUserId },
-      data: { rankScore: { increment: 25 } },
+    // Record per-sport ledger attendance (+20) and organizer bonus if applicable
+    const { pointsAwarded } = await pointsService.recordEventAttendancePoints({
+      userId: currentUserId,
+      eventId,
+      attendance: 'PRESENT',
+      notify: true,
     });
 
     // Notify user
@@ -90,15 +95,15 @@ export const eventExtRoutes: FastifyPluginAsync = async (fastify: FastifyInstanc
         userId: currentUserId,
         type: NotificationType.EVENT_CHECKIN,
         title: 'Check-in Confirmed! 🎉',
-        body: `You checked in at "${event.title}". +25 ranking points earned!`,
-        data: { eventId },
+        body: `You checked in at "${event.title}". +${pointsAwarded} points earned!`,
+        data: { eventId, points: pointsAwarded, screen: 'points' },
       },
     });
 
     return reply.send({
       success: true,
       data: {
-        message: 'Check-in successful! +25 ranking points.',
+        message: `Check-in successful! +${pointsAwarded} points.`,
         participant,
       },
     });

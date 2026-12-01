@@ -1,6 +1,7 @@
 import { AttendanceStatus, Difficulty, Prisma, RunningLevel } from '@prisma/client';
-import { computeAttendancePoints, levelForScore, rankProgress } from '@sportup/shared';
+import { levelForScore, rankProgress } from '@sportup/shared';
 import { prisma } from '../../prisma/client';
+import { pointsService } from '../points/points.service';
 
 export interface AttendanceChangeResult {
   attendance: AttendanceStatus;
@@ -12,8 +13,7 @@ export interface AttendanceChangeResult {
 
 /**
  * Apply an organizer's attendance decision for one participant and keep the
- * runner's rank score in sync. Awards are stored on the participant row so a
- * decision can be changed later without double counting.
+ * runner's per-sport ledger & global rank score in sync.
  */
 export async function applyAttendanceDecision(params: {
   participantId: string;
@@ -28,18 +28,11 @@ export async function applyAttendanceDecision(params: {
       include: { user: { select: { id: true, rankScore: true, totalDistanceKm: true, runningLevel: true } } },
     });
 
-    const points = attendance === 'PRESENT'
-      ? computeAttendancePoints({ distanceKm: event.distanceKm, difficulty: event.difficulty })
-      : 0;
     const distanceKm = attendance === 'PRESENT' ? (event.distanceKm ?? 0) : 0;
-
-    // Reverse whatever was previously granted, then grant the new amount
-    const rankScore = Math.max(0, participant.user.rankScore - participant.pointsAwarded + points);
     const totalDistanceKm = Math.max(
       0,
       participant.user.totalDistanceKm - participant.distanceAwardedKm + distanceKm,
     );
-    const runningLevel = levelForScore(rankScore) as RunningLevel;
     const previousRunningLevel = participant.user.runningLevel;
 
     await tx.eventParticipant.update({
@@ -47,10 +40,27 @@ export async function applyAttendanceDecision(params: {
       data: {
         attendance,
         attendanceAt: attendance === 'PENDING' ? null : new Date(),
-        pointsAwarded: points,
         distanceAwardedKm: distanceKm,
       },
     });
+
+    const { pointsAwarded } = await pointsService.recordEventAttendancePoints(
+      {
+        userId: participant.userId,
+        eventId: event.id,
+        attendance,
+        notify: true,
+      },
+      tx
+    );
+
+    await tx.eventParticipant.update({
+      where: { id: participantId },
+      data: { pointsAwarded },
+    });
+
+    const rankScore = await pointsService.syncUserGlobalRankScore(participant.userId, tx);
+    const runningLevel = levelForScore(rankScore) as RunningLevel;
 
     await tx.user.update({
       where: { id: participant.userId },
@@ -63,40 +73,17 @@ export async function applyAttendanceDecision(params: {
           userId: participant.userId,
           type: 'ATTENDANCE_CONFIRMED',
           title: 'Presence Confirmed ✅',
-          body: `Your presence at "${event.title}" was confirmed — you earned ${points} rank points!`,
-          data: { eventId: event.id, points, rankScore },
+          body: `Your presence at "${event.title}" was confirmed — you earned +${pointsAwarded} points!`,
+          data: { eventId: event.id, points: pointsAwarded, rankScore, screen: 'points' },
         },
       });
     }
 
-    if (runningLevel !== previousRunningLevel) {
-      const promoted = levelOrder(runningLevel) > levelOrder(previousRunningLevel);
-      await tx.notification.create({
-        data: {
-          userId: participant.userId,
-          type: 'RANK_UP',
-          title: promoted ? 'New Rank Unlocked 🏆' : 'Rank Updated',
-          body: promoted
-            ? `You are now an ${titleCase(runningLevel)} runner with ${rankScore} points!`
-            : `Your rank is now ${titleCase(runningLevel)} with ${rankScore} points.`,
-          data: { eventId: event.id, runningLevel, rankScore },
-        },
-      });
-    }
-
-    return { attendance, pointsAwarded: points, rankScore, runningLevel, previousRunningLevel };
+    return { attendance, pointsAwarded, rankScore, runningLevel, previousRunningLevel };
   });
 }
 
 export function buildRank(score: number) {
   const progress = rankProgress(score);
   return { score, ...progress };
-}
-
-function levelOrder(level: RunningLevel): number {
-  return ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'].indexOf(level);
-}
-
-function titleCase(value: string): string {
-  return value.charAt(0) + value.slice(1).toLowerCase();
 }

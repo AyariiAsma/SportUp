@@ -15,6 +15,8 @@ import { Ionicons } from '@expo/vector-icons';
 import MapView, { Polyline, Marker } from '../../../src/components/common/MapView';
 import { theme } from '../../../src/theme';
 import { activityService } from '../../../src/services/activity.service';
+import { pointsService } from '../../../src/services/points.service';
+import { PointsBreakdownCard } from '../../../src/components/common/PointsBreakdownCard';
 import {
   SportActivityType,
   ActivitySplit,
@@ -35,6 +37,12 @@ export default function ActivityDetailScreen() {
   const { data: activity, isLoading, isError, refetch } = useQuery({
     queryKey: ['activity-detail', id],
     queryFn: () => activityService.getActivityDetails(id!),
+    enabled: Boolean(id),
+  });
+
+  const { data: pointsBreakdown } = useQuery({
+    queryKey: ['activity-points', id],
+    queryFn: () => pointsService.getActivityPoints(id!),
     enabled: Boolean(id),
   });
 
@@ -228,6 +236,19 @@ export default function ActivityDetailScreen() {
             </View>
           )}
         </View>
+
+        {/* Points Breakdown Card */}
+        {pointsBreakdown && (
+          <View style={styles.sectionContainer}>
+            <PointsBreakdownCard
+              totalPoints={pointsBreakdown.totalPoints}
+              lineItems={pointsBreakdown.lineItems}
+              sportLabel={pointsBreakdown.sport?.label}
+              sportColor={pointsBreakdown.sport?.color || theme.colors.primary}
+              onPressHowItWorks={() => router.push('/(app)/points/rules' as any)}
+            />
+          </View>
+        )}
 
         {/* Matched Segments */}
         {segments.length > 0 && (

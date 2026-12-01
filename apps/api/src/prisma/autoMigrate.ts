@@ -13,6 +13,23 @@ export async function autoMigrate() {
     await prisma.$executeRawUnsafe(`ALTER TABLE "sports" ADD COLUMN IF NOT EXISTS "metadata" JSONB;`);
     await prisma.$executeRawUnsafe(`ALTER TABLE "posts" ADD COLUMN IF NOT EXISTS "sportId" TEXT;`);
     await prisma.$executeRawUnsafe(`ALTER TABLE "posts" ADD COLUMN IF NOT EXISTS "eventId" TEXT;`);
+    await prisma.$executeRawUnsafe(`ALTER TYPE "NotificationType" ADD VALUE IF NOT EXISTS 'POINTS_EARNED';`);
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "points_transactions" (
+        "id" TEXT PRIMARY KEY,
+        "userId" TEXT NOT NULL,
+        "sportId" TEXT NOT NULL,
+        "activityId" TEXT,
+        "eventId" TEXT,
+        "ruleKey" TEXT NOT NULL,
+        "points" INTEGER NOT NULL,
+        "quantity" DOUBLE PRECISION NOT NULL,
+        "unitValue" DOUBLE PRECISION NOT NULL,
+        "label" TEXT NOT NULL,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "voidedAt" TIMESTAMP(3)
+      );
+    `);
     console.log('✅ Critical columns verified via raw SQL');
   } catch (sqlErr: any) {
     console.warn('⚠️ Raw SQL column add warning:', sqlErr.message);

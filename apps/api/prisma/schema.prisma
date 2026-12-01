@@ -26,6 +26,7 @@ model Sport {
   runSessions     RunSession[]
   preferredBy     UserPreferredSport[]
   partnerRequests PartnerRequest[]
+  pointsTransactions PointsTransaction[]
 
   @@map("sports")
 }
@@ -108,6 +109,7 @@ model User {
   sentMessages        Message[]
   blocksInitiated     UserBlock[]          @relation("Blocker")
   blocksReceived      UserBlock[]          @relation("Blocked")
+  pointsTransactions  PointsTransaction[]
 
   @@map("users")
 }
@@ -166,6 +168,7 @@ model Event {
   waitlistSize    Int                    @default(0)
   finisherResults EventFinisherResult[]
   announcements   EventAnnouncement[]
+  pointsTransactions PointsTransaction[]
 
   createdAt    DateTime           @default(now())
   updatedAt    DateTime           @updatedAt
@@ -267,6 +270,7 @@ model RunSession {
   photos            String[]           @default([])
   hideMap           Boolean            @default(false)
   finisherResults   EventFinisherResult[]
+  pointsTransactions PointsTransaction[]
   
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
@@ -565,6 +569,7 @@ enum NotificationType {
   NEW_FOLLOWER_PARTNER
   NEW_FOLLOWER_ACTIVITY
   NEW_MESSAGE
+  POINTS_EARNED
 }
 
 // ─── FOOD RECOMMENDATIONS ────────────────────────────────
@@ -1102,4 +1107,33 @@ model UserBlock {
   @@index([blockedId])
   @@map("user_blocks")
 }
+
+// ─── PER-SPORT POINTS LEDGER ─────────────────────────────
+
+model PointsTransaction {
+  id          String       @id @default(cuid())
+  userId      String
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sportId     String
+  sport       Sport        @relation(fields: [sportId], references: [id], onDelete: Cascade)
+  activityId  String?
+  activity    RunSession?  @relation(fields: [activityId], references: [id], onDelete: SetNull)
+  eventId     String?
+  event       Event?       @relation(fields: [eventId], references: [id], onDelete: SetNull)
+
+  ruleKey     String       // e.g. "BASE_DISTANCE", "EVENT_ATTENDANCE", "PERSONAL_RECORD", "MATCH_WIN"
+  points      Int          // Points awarded (or negative if adjusted)
+  quantity    Float        // e.g. 5.2 km, 45 min, 1 match
+  unitValue   Float        // e.g. 10 pts/km
+  label       String       // "Running · 5.2 km × 10 pts"
+
+  createdAt   DateTime     @default(now())
+  voidedAt    DateTime?    // Set when an activity is updated or deleted
+
+  @@index([userId, sportId, createdAt])
+  @@index([activityId])
+  @@index([userId, createdAt])
+  @@map("points_transactions")
+}
+
 

@@ -34,12 +34,16 @@ export const activityService = {
   /**
    * Syncs an activity to the backend with idempotency support.
    */
-  async syncActivity(payload: SyncActivityInput): Promise<{ data: any; isDuplicate: boolean }> {
+  async syncActivity(
+    payload: SyncActivityInput
+  ): Promise<{ data: any; isDuplicate: boolean; pointsAwarded?: number; pointsBreakdown?: any }> {
     try {
       const response = await api.post('/runs/sync', payload);
       return {
         data: response.data.data,
         isDuplicate: Boolean(response.data.isDuplicate),
+        pointsAwarded: response.data.pointsAwarded,
+        pointsBreakdown: response.data.pointsBreakdown,
       };
     } catch (error) {
       // If network failure, queue locally for later sync

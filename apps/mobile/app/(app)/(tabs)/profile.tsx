@@ -9,6 +9,7 @@ import { api } from '../../../src/services/api';
 import { theme } from '../../../src/theme';
 import { Button } from '../../../src/components/common/Button';
 import { resolveMediaUrl } from '../../../src/services/post.service';
+import { pointsService } from '../../../src/services/points.service';
 import { useState } from 'react';
 import type { UserProfile } from '@sportup/shared';
 import type { ApiResponse } from '@sportup/shared';
@@ -50,6 +51,11 @@ export default function ProfileScreen() {
     queryKey: ['following', user?.id],
     queryFn: () => (user?.id ? userSearchService.getFollowing(user.id) : []),
     enabled: modalType === 'following' && !!user?.id,
+  });
+
+  const { data: myPoints } = useQuery({
+    queryKey: ['my-points', 'all'],
+    queryFn: () => pointsService.getMyPoints(),
   });
 
   const displayProfile = profile || user;
@@ -138,22 +144,29 @@ export default function ProfileScreen() {
             <Text style={styles.bio}>{displayProfile?.bio}</Text>
           )}
 
-          {/* ── Rank score with progress bar ── */}
-          <View style={styles.rankCard}>
+          {/* ── Per-sport points card linking to Points & Rules ── */}
+          <TouchableOpacity
+            style={styles.rankCard}
+            onPress={() => router.push('/(app)/points' as any)}
+            activeOpacity={0.85}
+          >
             <View style={styles.rankHeader}>
               <View style={styles.rankScoreRow}>
                 <Ionicons name="medal-outline" size={18} color={theme.colors.tertiary} />
-                <Text style={styles.rankScore}>{rank.score} pts</Text>
+                <Text style={styles.rankScore}>{myPoints?.totalPoints ?? rank.score} pts</Text>
               </View>
-              {rank.nextLevel && (
-                <Text style={styles.rankNext}>→ {rank.pointsToNextLevel} pts to next level</Text>
-              )}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <Text style={styles.rankNext}>View Breakdown</Text>
+                <Ionicons name="chevron-forward" size={14} color={theme.colors.secondary} />
+              </View>
             </View>
             <View style={styles.progressBarTrack}>
               <View style={[styles.progressBarFill, { width: `${rankProgress * 100}%` }]} />
             </View>
-            <Text style={styles.rankHint}>1 point per KM when organizer confirms your presence</Text>
-          </View>
+            <Text style={styles.rankHint}>
+              Earned per sport from verified sessions &amp; events · Tap to see points by sport &amp; rules
+            </Text>
+          </TouchableOpacity>
 
           {/* ── Social counts ── */}
           <View style={styles.socialRow}>

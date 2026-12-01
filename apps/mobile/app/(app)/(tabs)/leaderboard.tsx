@@ -1,3 +1,4 @@
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -8,45 +9,55 @@ import {
   Image,
   TouchableOpacity,
   RefreshControl,
-  Animated,
+  ScrollView,
+  Modal,
 } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
-import { useRef, useEffect } from 'react';
 import { useRouter } from 'expo-router';
-import { rankService, LeaderboardEntry } from '../../../src/services/rank.service';
+import { Ionicons } from '@expo/vector-icons';
+import { format } from 'date-fns';
+import { SPORT_LIST, type SportLevel } from '@sportup/shared';
+import { pointsService, type SportLeaderboardEntry } from '../../../src/services/points.service';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { resolveMediaUrl } from '../../../src/services/post.service';
 import { theme } from '../../../src/theme';
 
-// ─── Medal colours ────────────────────────────────────────────
 const MEDAL: Record<number, { color: string; icon: string }> = {
   1: { color: '#FFD700', icon: '🥇' },
   2: { color: '#C0C0C0', icon: '🥈' },
   3: { color: '#CD7F32', icon: '🥉' },
 };
 
-const LEVEL_LABEL: Record<string, string> = {
+const LEVEL_LABEL: Record<SportLevel, string> = {
   BEGINNER: 'Beginner',
   INTERMEDIATE: 'Intermediate',
   ADVANCED: 'Advanced',
+  ELITE: 'Elite',
 };
 
-const LEVEL_COLOR: Record<string, string> = {
-  BEGINNER: '#4CAF50',
-  INTERMEDIATE: '#FF9800',
-  ADVANCED: '#F44336',
+const LEVEL_COLOR: Record<SportLevel, string> = {
+  BEGINNER: '#4ADE80',
+  INTERMEDIATE: '#2AB7CA',
+  ADVANCED: '#FF6B35',
+  ELITE: '#FBBF24',
 };
 
-// ─── Podium card (top 3) ──────────────────────────────────────
-function PodiumCard({ entry, position }: { entry: LeaderboardEntry; position: 1 | 2 | 3 }) {
+function PodiumCard({
+  entry,
+  position,
+  onPress,
+}: {
+  entry: SportLeaderboardEntry;
+  position: 1 | 2 | 3;
+  onPress: () => void;
+}) {
   const medal = MEDAL[position];
   const isFirst = position === 1;
-  const router = useRouter();
 
   return (
     <TouchableOpacity
       style={[styles.podiumCard, isFirst && styles.podiumCardFirst]}
-      onPress={() => router.push(`/(app)/user/${entry.id}` as any)}
+      onPress={onPress}
       activeOpacity={0.85}
     >
       <Text style={styles.podiumIcon}>{medal.icon}</Text>
@@ -61,401 +72,658 @@ function PodiumCard({ entry, position }: { entry: LeaderboardEntry; position: 1 
           </View>
         )}
       </View>
-      <Text style={styles.podiumName} numberOfLines={1}>{entry.name}</Text>
-      <Text style={[styles.podiumScore, { color: medal.color }]}>{entry.rankScore} pts</Text>
-      <Text style={styles.podiumKm}>{entry.totalDistanceKm.toFixed(1)} km</Text>
+      <Text style={styles.podiumName} numberOfLines={1}>
+        {entry.name}
+      </Text>
+      <Text style={[styles.podiumScore, { color: medal.color }]}>{entry.points} pts</Text>
+      <Text style={styles.podiumLvl}>{LEVEL_LABEL[entry.level] || entry.level}</Text>
     </TouchableOpacity>
   );
 }
 
-// ─── List row (rank 4+) ───────────────────────────────────────
-function RankRow({ entry, isMe }: { entry: LeaderboardEntry; isMe: boolean }) {
-  const router = useRouter();
-  const scale = useRef(new Animated.Value(1)).current;
-
-  const onPressIn = () =>
-    Animated.spring(scale, { toValue: 0.97, useNativeDriver: true }).start();
-  const onPressOut = () =>
-    Animated.spring(scale, { toValue: 1, useNativeDriver: true }).start();
-
+function RankRow({
+  entry,
+  isMe,
+  onPress,
+}: {
+  entry: SportLeaderboardEntry;
+  isMe: boolean;
+  onPress: () => void;
+}) {
   return (
-    <Animated.View style={{ transform: [{ scale }] }}>
-      <TouchableOpacity
-        style={[styles.row, isMe && styles.rowMe]}
-        onPress={() => router.push(`/(app)/user/${entry.id}` as any)}
-        onPressIn={onPressIn}
-        onPressOut={onPressOut}
-        activeOpacity={1}
-      >
-        {/* Rank number */}
-        <Text style={[styles.rowRank, isMe && styles.rowRankMe]}>{entry.rank}</Text>
+    <TouchableOpacity
+      style={[styles.row, isMe && styles.rowMe]}
+      onPress={onPress}
+      activeOpacity={0.85}
+    >
+      <Text style={[styles.rowRank, isMe && styles.rowRankMe]}>{entry.rank}</Text>
 
-        {/* Avatar */}
-        <View style={styles.rowAvatarWrap}>
-          {entry.avatar ? (
-            <Image source={{ uri: resolveMediaUrl(entry.avatar) }} style={styles.rowAvatar} />
-          ) : (
-            <View style={styles.rowAvatarFallback}>
-              <Text style={styles.rowAvatarLetter}>{entry.name.charAt(0).toUpperCase()}</Text>
-            </View>
-          )}
-        </View>
+      <View style={styles.rowAvatarWrap}>
+        {entry.avatar ? (
+          <Image source={{ uri: resolveMediaUrl(entry.avatar) }} style={styles.rowAvatar} />
+        ) : (
+          <View style={styles.rowAvatarFallback}>
+            <Text style={styles.rowAvatarLetter}>{entry.name.charAt(0).toUpperCase()}</Text>
+          </View>
+        )}
+      </View>
 
-        {/* Name + level */}
-        <View style={styles.rowInfo}>
-          <Text style={[styles.rowName, isMe && styles.rowNameMe]} numberOfLines={1}>
-            {entry.name}
-            {isMe ? ' (You)' : ''}
-          </Text>
-          <Text style={[styles.rowLevel, { color: LEVEL_COLOR[entry.runningLevel] ?? theme.colors.textMuted }]}>
-            {LEVEL_LABEL[entry.runningLevel] ?? entry.runningLevel}
-            {entry.city ? ` · ${entry.city}` : ''}
-          </Text>
-        </View>
+      <View style={styles.rowInfo}>
+        <Text style={[styles.rowName, isMe && styles.rowNameMe]} numberOfLines={1}>
+          {entry.name}
+          {isMe ? ' (You)' : ''}
+        </Text>
+        <Text
+          style={[
+            styles.rowLevel,
+            { color: LEVEL_COLOR[entry.level] ?? theme.colors.textMuted },
+          ]}
+        >
+          {LEVEL_LABEL[entry.level] ?? entry.level}
+          {entry.city ? ` · ${entry.city}` : ''}
+        </Text>
+      </View>
 
-        {/* Score + km */}
-        <View style={styles.rowScoreWrap}>
-          <Text style={[styles.rowScore, isMe && styles.rowScoreMe]}>{entry.rankScore}</Text>
-          <Text style={styles.rowScoreUnit}>pts</Text>
-          <Text style={styles.rowKm}>{entry.totalDistanceKm.toFixed(1)} km</Text>
-        </View>
-      </TouchableOpacity>
-    </Animated.View>
+      <View style={styles.rowScoreWrap}>
+        <Text style={[styles.rowScore, isMe && styles.rowScoreMe]}>{entry.points}</Text>
+        <Text style={styles.rowScoreUnit}>pts</Text>
+      </View>
+    </TouchableOpacity>
   );
 }
 
-// ─── Main screen ─────────────────────────────────────────────
 export default function LeaderboardScreen() {
+  const router = useRouter();
   const { user } = useAuthStore();
-  const headerAnim = useRef(new Animated.Value(0)).current;
+
+  const [selectedSport, setSelectedSport] = useState<string>('all');
+  const [period, setPeriod] = useState<'week' | 'month' | 'all'>('all');
+  const [scope, setScope] = useState<'global' | 'friends'>('global');
+  const [inspectUserId, setInspectUserId] = useState<string | null>(null);
 
   const { data, isLoading, refetch, isRefetching } = useQuery({
-    queryKey: ['leaderboard'],
-    queryFn: () => rankService.getLeaderboard(100, 0),
-    staleTime: 30_000,
+    queryKey: ['points-leaderboard', selectedSport, period, scope],
+    queryFn: () =>
+      pointsService.getLeaderboard({
+        sportId: selectedSport,
+        period,
+        scope,
+        limit: 100,
+        offset: 0,
+      }),
+    staleTime: 20_000,
   });
 
-  useEffect(() => {
-    Animated.timing(headerAnim, {
-      toValue: 1,
-      duration: 600,
-      useNativeDriver: true,
-    }).start();
-  }, []);
+  const { data: inspectedAthlete, isLoading: inspectingLoading } = useQuery({
+    queryKey: ['athlete-points-breakdown', inspectUserId],
+    queryFn: () => pointsService.getUserPointsBreakdown(inspectUserId!),
+    enabled: Boolean(inspectUserId),
+  });
 
   const entries = data?.data ?? [];
   const top3 = entries.slice(0, 3);
-  const rest = entries.slice(3);
-
-  const renderItem = ({ item }: { item: LeaderboardEntry }) => (
-    <RankRow entry={item} isMe={item.id === user?.id} />
-  );
-
-  const ListHeader = () => (
-    <>
-      {/* Header */}
-      <Animated.View
-        style={[
-          styles.hero,
-          {
-            opacity: headerAnim,
-            transform: [{ translateY: headerAnim.interpolate({ inputRange: [0, 1], outputRange: [-20, 0] }) }],
-          },
-        ]}
-      >
-        <Text style={styles.heroEmoji}>🏆</Text>
-        <Text style={styles.heroTitle}>Leaderboard</Text>
-        <Text style={styles.heroSub}>
-          {data?.meta.total ?? 0} runners ranked by points earned
-        </Text>
-      </Animated.View>
-
-      {/* Podium */}
-      {top3.length >= 3 && (
-        <View style={styles.podiumRow}>
-          {/* 2nd place left */}
-          <PodiumCard entry={top3[1]} position={2} />
-          {/* 1st place centre (elevated) */}
-          <PodiumCard entry={top3[0]} position={1} />
-          {/* 3rd place right */}
-          <PodiumCard entry={top3[2]} position={3} />
-        </View>
-      )}
-
-      {rest.length > 0 && (
-        <Text style={styles.sectionLabel}>Rankings</Text>
-      )}
-    </>
-  );
-
-  if (isLoading) {
-    return (
-      <SafeAreaView style={[styles.container, styles.center]}>
-        <ActivityIndicator size="large" color={theme.colors.primary} />
-        <Text style={styles.loadingText}>Loading rankings…</Text>
-      </SafeAreaView>
-    );
-  }
+  const rest = entries.length >= 3 ? entries.slice(3) : entries;
+  const myRank = data?.myRank;
 
   return (
     <SafeAreaView style={styles.container}>
-      <FlatList
-        data={rest}
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
-        ListHeaderComponent={<ListHeader />}
-        contentContainerStyle={styles.list}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefetching}
-            onRefresh={refetch}
-            tintColor={theme.colors.primary}
-            colors={[theme.colors.primary]}
-          />
-        }
-        ListEmptyComponent={
-          <View style={styles.empty}>
-            <Text style={styles.emptyIcon}>🏁</Text>
-            <Text style={styles.emptyText}>No runners yet.</Text>
-            <Text style={styles.emptyHint}>Join a run and get your presence confirmed to earn points!</Text>
+      {/* Header */}
+      <View style={styles.topHeader}>
+        <View>
+          <Text style={styles.heroTitle}>🏆 Leaderboard</Text>
+          <Text style={styles.heroSub}>
+            {data?.meta?.total ?? 0} athletes ranked · Tap anyone for breakdown
+          </Text>
+        </View>
+        <View style={styles.headerActions}>
+          <TouchableOpacity
+            onPress={() => router.push('/(app)/points' as any)}
+            style={styles.pillBtn}
+          >
+            <Ionicons name="sparkles" size={14} color={theme.colors.primary} />
+            <Text style={styles.pillBtnText}>My Pts</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push('/(app)/points/rules' as any)}
+            style={[styles.pillBtn, { backgroundColor: 'rgba(42,183,202,0.14)' }]}
+          >
+            <Ionicons name="help-circle-outline" size={14} color={theme.colors.secondary} />
+            <Text style={[styles.pillBtnText, { color: theme.colors.secondary }]}>Rules</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Sport Selector */}
+      <View style={styles.filterBlock}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.sportChipsRow}
+        >
+          <TouchableOpacity
+            onPress={() => setSelectedSport('all')}
+            style={[styles.sportChip, selectedSport === 'all' && styles.sportChipActive]}
+          >
+            <Text style={[styles.sportChipText, selectedSport === 'all' && styles.sportChipTextActive]}>
+              All Sports
+            </Text>
+          </TouchableOpacity>
+          {SPORT_LIST.map((sp) => {
+            const active = selectedSport === sp.id;
+            return (
+              <TouchableOpacity
+                key={sp.id}
+                onPress={() => setSelectedSport(sp.id)}
+                style={[
+                  styles.sportChip,
+                  active && { backgroundColor: sp.color, borderColor: sp.color },
+                ]}
+              >
+                <Ionicons name={sp.icon as any} size={14} color={active ? '#fff' : sp.color} />
+                <Text style={[styles.sportChipText, active && styles.sportChipTextActive]}>
+                  {sp.name}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {/* Period & Scope Tabs */}
+        <View style={styles.tabsRow}>
+          <View style={styles.segmented}>
+            {(
+              [
+                { id: 'week', label: 'Week' },
+                { id: 'month', label: 'Month' },
+                { id: 'all', label: 'All Time' },
+              ] as const
+            ).map((p) => (
+              <TouchableOpacity
+                key={p.id}
+                onPress={() => setPeriod(p.id)}
+                style={[styles.segBtn, period === p.id && styles.segBtnActive]}
+              >
+                <Text style={[styles.segText, period === p.id && styles.segTextActive]}>
+                  {p.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
           </View>
-        }
-      />
+
+          <View style={styles.segmented}>
+            {(
+              [
+                { id: 'global', label: 'Global' },
+                { id: 'friends', label: 'Following' },
+              ] as const
+            ).map((s) => (
+              <TouchableOpacity
+                key={s.id}
+                onPress={() => setScope(s.id)}
+                style={[styles.segBtn, scope === s.id && styles.segBtnActive]}
+              >
+                <Text style={[styles.segText, scope === s.id && styles.segTextActive]}>
+                  {s.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+      </View>
+
+      {isLoading ? (
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={theme.colors.primary} />
+          <Text style={styles.loadingText}>Loading rankings…</Text>
+        </View>
+      ) : (
+        <FlatList
+          data={rest}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => (
+            <RankRow
+              entry={item}
+              isMe={item.id === user?.id}
+              onPress={() => setInspectUserId(item.id)}
+            />
+          )}
+          ListHeaderComponent={
+            top3.length >= 3 ? (
+              <View style={styles.podiumRow}>
+                <PodiumCard
+                  entry={top3[1]}
+                  position={2}
+                  onPress={() => setInspectUserId(top3[1].id)}
+                />
+                <PodiumCard
+                  entry={top3[0]}
+                  position={1}
+                  onPress={() => setInspectUserId(top3[0].id)}
+                />
+                <PodiumCard
+                  entry={top3[2]}
+                  position={3}
+                  onPress={() => setInspectUserId(top3[2].id)}
+                />
+              </View>
+            ) : null
+          }
+          contentContainerStyle={[styles.list, myRank ? { paddingBottom: 92 } : undefined]}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefetching}
+              onRefresh={refetch}
+              tintColor={theme.colors.primary}
+            />
+          }
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <Text style={styles.emptyIcon}>🏁</Text>
+              <Text style={styles.emptyText}>No points recorded yet for this filter.</Text>
+              <Text style={styles.emptyHint}>
+                Track a session or join an event to claim the #1 spot!
+              </Text>
+            </View>
+          }
+        />
+      )}
+
+      {/* Pinned My Rank Footer */}
+      {myRank ? (
+        <TouchableOpacity
+          style={styles.pinnedMyRank}
+          onPress={() => router.push('/(app)/points' as any)}
+          activeOpacity={0.9}
+        >
+          <Text style={styles.pinnedRankNum}>#{myRank.rank}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.pinnedName} numberOfLines={1}>
+              {myRank.name} (You)
+            </Text>
+            <Text style={styles.pinnedSub}>
+              {LEVEL_LABEL[myRank.level]} · Tap for your breakdown
+            </Text>
+          </View>
+          <View style={styles.pinnedPtsBadge}>
+            <Text style={styles.pinnedPtsText}>{myRank.points} pts</Text>
+          </View>
+        </TouchableOpacity>
+      ) : null}
+
+      {/* Athlete Points Breakdown Modal */}
+      <Modal
+        visible={Boolean(inspectUserId)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setInspectUserId(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHandle} />
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Athlete Points Breakdown</Text>
+              <TouchableOpacity onPress={() => setInspectUserId(null)} style={styles.closeBtn}>
+                <Ionicons name="close" size={20} color={theme.colors.text} />
+              </TouchableOpacity>
+            </View>
+
+            {inspectingLoading ? (
+              <ActivityIndicator color={theme.colors.primary} style={{ marginVertical: 40 }} />
+            ) : inspectedAthlete ? (
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.modalBody}>
+                {/* Athlete Banner */}
+                <View style={styles.athleteHeader}>
+                  <View style={styles.athleteAvatarWrap}>
+                    {inspectedAthlete.user.avatar ? (
+                      <Image
+                        source={{ uri: resolveMediaUrl(inspectedAthlete.user.avatar) }}
+                        style={styles.athleteAvatar}
+                      />
+                    ) : (
+                      <Text style={styles.athleteAvatarLetter}>
+                        {inspectedAthlete.user.name.charAt(0).toUpperCase()}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.athleteName}>{inspectedAthlete.user.name}</Text>
+                    <Text style={styles.athleteHandle}>@{inspectedAthlete.user.username}</Text>
+                  </View>
+                  <View style={styles.athleteTotalBox}>
+                    <Text style={styles.athleteTotalVal}>{inspectedAthlete.totalPoints}</Text>
+                    <Text style={styles.athleteTotalUnit}>TOTAL PTS</Text>
+                  </View>
+                </View>
+
+                {/* Points by Sport */}
+                <Text style={styles.modalSectionTitle}>Points by Sport</Text>
+                {inspectedAthlete.sports.length === 0 ? (
+                  <Text style={styles.modalEmptyText}>No sport points earned yet.</Text>
+                ) : (
+                  <View style={styles.sportGrid}>
+                    {inspectedAthlete.sports.map((sp) => (
+                      <View
+                        key={sp.sportId}
+                        style={[styles.sportMiniCard, { borderColor: sp.sportColor + '55' }]}
+                      >
+                        <View style={styles.sportMiniTop}>
+                          <Ionicons name={sp.sportIcon as any} size={15} color={sp.sportColor} />
+                          <Text style={styles.sportMiniName}>{sp.sportLabel}</Text>
+                        </View>
+                        <Text style={styles.sportMiniPts}>{sp.points} pts</Text>
+                        <Text style={[styles.sportMiniLvl, { color: LEVEL_COLOR[sp.level] }]}>
+                          {LEVEL_LABEL[sp.level]}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
+
+                {/* Recent Line Items */}
+                <Text style={styles.modalSectionTitle}>How They Earned Them</Text>
+                {inspectedAthlete.recentLineItems.length === 0 ? (
+                  <Text style={styles.modalEmptyText}>No recent line items.</Text>
+                ) : (
+                  <View style={{ gap: 8 }}>
+                    {inspectedAthlete.recentLineItems.map((tx) => (
+                      <View key={tx.id} style={styles.lineItemRow}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.lineItemLabel}>{tx.label}</Text>
+                          <Text style={styles.lineItemDate}>
+                            {format(new Date(tx.createdAt), 'MMM d, yyyy')}
+                          </Text>
+                        </View>
+                        <Text style={styles.lineItemPts}>+{tx.points}</Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
+
+                <TouchableOpacity
+                  style={styles.viewProfileBtn}
+                  onPress={() => {
+                    const targetId = inspectedAthlete.user.id;
+                    setInspectUserId(null);
+                    router.push(`/(app)/user/${targetId}` as any);
+                  }}
+                >
+                  <Text style={styles.viewProfileBtnText}>View Full Profile</Text>
+                  <Ionicons name="arrow-forward" size={16} color="#fff" />
+                </TouchableOpacity>
+              </ScrollView>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
-// ─── Styles ──────────────────────────────────────────────────
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  center: {
-    justifyContent: 'center',
+  container: { flex: 1, backgroundColor: theme.colors.background },
+  topHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 10,
   },
-  loadingText: {
-    color: theme.colors.textMuted,
-    fontFamily: theme.typography.fontFamily.medium,
-    fontSize: theme.typography.size.sm,
-  },
-  list: {
-    paddingBottom: 40,
-  },
-
-  // ── Hero ──
-  hero: {
+  heroTitle: { color: theme.colors.text, fontSize: 22, fontWeight: '800' },
+  heroSub: { color: theme.colors.textMuted, fontSize: 12, marginTop: 2 },
+  headerActions: { flexDirection: 'row', gap: 6 },
+  pillBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: theme.spacing.xl,
-    paddingBottom: theme.spacing.lg,
-    paddingHorizontal: theme.spacing.xl,
+    gap: 4,
+    backgroundColor: 'rgba(255,107,53,0.14)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9999,
   },
-  heroEmoji: {
-    fontSize: 48,
-    marginBottom: 8,
+  pillBtnText: { color: theme.colors.primary, fontSize: 12, fontWeight: '700' },
+  filterBlock: {
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.06)',
+    gap: 10,
   },
-  heroTitle: {
-    fontSize: theme.typography.size.xxl,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.text,
-    marginBottom: 4,
+  sportChipsRow: { paddingHorizontal: 16, gap: 8 },
+  sportChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9999,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
   },
-  heroSub: {
-    fontSize: theme.typography.size.sm,
-    color: theme.colors.textMuted,
-    fontFamily: theme.typography.fontFamily.regular,
+  sportChipActive: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
   },
-
-  // ── Podium ──
+  sportChipText: { color: theme.colors.textSecondary, fontSize: 12, fontWeight: '600' },
+  sportChipTextActive: { color: '#fff', fontWeight: '700' },
+  tabsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    gap: 8,
+  },
+  segmented: {
+    flexDirection: 'row',
+    backgroundColor: theme.colors.surface,
+    borderRadius: 10,
+    padding: 3,
+    gap: 2,
+  },
+  segBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  segBtnActive: { backgroundColor: theme.colors.primary },
+  segText: { color: theme.colors.textMuted, fontSize: 11, fontWeight: '600' },
+  segTextActive: { color: '#fff', fontWeight: '700' },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10 },
+  loadingText: { color: theme.colors.textMuted, fontSize: 13 },
+  list: { paddingTop: 14, paddingBottom: 32 },
   podiumRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'center',
-    paddingHorizontal: theme.spacing.md,
-    marginBottom: theme.spacing.xl,
+    paddingHorizontal: 14,
+    marginBottom: 18,
+    marginTop: 10,
     gap: 8,
   },
   podiumCard: {
     flex: 1,
     alignItems: 'center',
     backgroundColor: theme.colors.surface,
-    borderRadius: theme.border.radius.lg,
-    padding: theme.spacing.sm,
-    paddingVertical: theme.spacing.md,
+    borderRadius: 16,
+    padding: 10,
+    paddingVertical: 14,
   },
   podiumCardFirst: {
     backgroundColor: theme.colors.surfaceElevated,
-    paddingBottom: theme.spacing.lg,
-    paddingTop: theme.spacing.lg,
-    transform: [{ translateY: -12 }],
+    paddingVertical: 18,
+    transform: [{ translateY: -8 }],
   },
-  podiumIcon: {
-    fontSize: 28,
-    marginBottom: 6,
-  },
+  podiumIcon: { fontSize: 24, marginBottom: 4 },
   podiumAvatar: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     borderWidth: 2,
     overflow: 'hidden',
     marginBottom: 6,
-    position: 'relative',
   },
-  podiumAvatarImg: {
-    width: '100%',
-    height: '100%',
-  },
-  podiumAvatarFallback: {
-    width: '100%',
-    height: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  podiumAvatarLetter: {
-    fontSize: 22,
-    fontFamily: theme.typography.fontFamily.bold,
-  },
-  podiumName: {
-    fontSize: theme.typography.size.xs,
-    fontFamily: theme.typography.fontFamily.semiBold,
-    color: theme.colors.text,
-    textAlign: 'center',
-    marginBottom: 2,
-  },
-  podiumScore: {
-    fontSize: theme.typography.size.md,
-    fontFamily: theme.typography.fontFamily.bold,
-    marginBottom: 1,
-  },
-  podiumKm: {
-    fontSize: theme.typography.size.xs,
-    color: theme.colors.textMuted,
-    fontFamily: theme.typography.fontFamily.medium,
-  },
-
-  // ── Section label ──
-  sectionLabel: {
-    fontSize: theme.typography.size.xs,
-    fontFamily: theme.typography.fontFamily.semiBold,
-    color: theme.colors.textMuted,
-    letterSpacing: 1.2,
-    textTransform: 'uppercase',
-    paddingHorizontal: theme.spacing.xl,
-    marginBottom: theme.spacing.sm,
-  },
-
-  // ── Row ──
+  podiumAvatarImg: { width: '100%', height: '100%' },
+  podiumAvatarFallback: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  podiumAvatarLetter: { fontSize: 20, fontWeight: '800' },
+  podiumName: { color: theme.colors.text, fontSize: 13, fontWeight: '700' },
+  podiumScore: { fontSize: 14, fontWeight: '800', marginTop: 2 },
+  podiumLvl: { color: theme.colors.textMuted, fontSize: 10, marginTop: 1 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: theme.colors.surface,
-    marginHorizontal: theme.spacing.xl,
-    marginBottom: theme.spacing.sm,
-    borderRadius: theme.border.radius.lg,
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    gap: theme.spacing.sm,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    padding: 12,
+    borderRadius: 14,
+    gap: 10,
   },
   rowMe: {
-    backgroundColor: theme.colors.surfaceElevated,
     borderWidth: 1,
-    borderColor: theme.colors.primary + '60',
+    borderColor: theme.colors.primary,
+    backgroundColor: 'rgba(255,107,53,0.1)',
   },
-  rowRank: {
-    width: 28,
-    fontSize: theme.typography.size.md,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.textMuted,
-    textAlign: 'center',
-  },
-  rowRankMe: {
-    color: theme.colors.primary,
-  },
-  rowAvatarWrap: {
-    position: 'relative',
-  },
-  rowAvatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-  },
-  rowAvatarFallback: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: theme.colors.primary + '33',
-    justifyContent: 'center',
+  rowRank: { width: 28, textAlign: 'center', color: theme.colors.textMuted, fontWeight: '800', fontSize: 14 },
+  rowRankMe: { color: theme.colors.primary },
+  rowAvatarWrap: { width: 40, height: 40, borderRadius: 20, overflow: 'hidden', backgroundColor: theme.colors.surfaceElevated },
+  rowAvatar: { width: 40, height: 40 },
+  rowAvatarFallback: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  rowAvatarLetter: { color: theme.colors.text, fontWeight: '700' },
+  rowInfo: { flex: 1 },
+  rowName: { color: theme.colors.text, fontSize: 14, fontWeight: '700' },
+  rowNameMe: { color: theme.colors.primary },
+  rowLevel: { fontSize: 11, fontWeight: '600', marginTop: 2 },
+  rowScoreWrap: { alignItems: 'flex-end' },
+  rowScore: { color: theme.colors.text, fontSize: 16, fontWeight: '800' },
+  rowScoreMe: { color: theme.colors.primary },
+  rowScoreUnit: { color: theme.colors.textMuted, fontSize: 10 },
+  empty: { padding: 40, alignItems: 'center', gap: 8 },
+  emptyIcon: { fontSize: 40 },
+  emptyText: { color: theme.colors.text, fontSize: 15, fontWeight: '700' },
+  emptyHint: { color: theme.colors.textMuted, fontSize: 13, textAlign: 'center' },
+  pinnedMyRank: {
+    position: 'absolute',
+    bottom: 12,
+    left: 16,
+    right: 16,
+    backgroundColor: '#1B263B',
+    borderRadius: 16,
+    padding: 12,
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 12,
+    borderWidth: 1.5,
+    borderColor: theme.colors.primary,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    elevation: 8,
   },
-  rowAvatarLetter: {
-    fontSize: 16,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.primary,
+  pinnedRankNum: { color: theme.colors.primary, fontSize: 16, fontWeight: '900', minWidth: 32 },
+  pinnedName: { color: theme.colors.text, fontSize: 14, fontWeight: '700' },
+  pinnedSub: { color: theme.colors.textMuted, fontSize: 11 },
+  pinnedPtsBadge: {
+    backgroundColor: theme.colors.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 9999,
   },
-  rowInfo: {
-    flex: 1,
+  pinnedPtsText: { color: '#fff', fontSize: 13, fontWeight: '800' },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
+  modalSheet: {
+    backgroundColor: theme.colors.background,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '85%',
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    paddingBottom: 28,
   },
-  rowName: {
-    fontSize: theme.typography.size.sm,
-    fontFamily: theme.typography.fontFamily.semiBold,
-    color: theme.colors.text,
-    marginBottom: 2,
-  },
-  rowNameMe: {
-    color: theme.colors.primary,
-  },
-  rowLevel: {
-    fontSize: theme.typography.size.xs,
-    fontFamily: theme.typography.fontFamily.medium,
-  },
-  rowScoreWrap: {
-    alignItems: 'flex-end',
-  },
-  rowScore: {
-    fontSize: theme.typography.size.md,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.text,
-  },
-  rowScoreMe: {
-    color: theme.colors.primary,
-  },
-  rowScoreUnit: {
-    fontSize: theme.typography.size.xs,
-    color: theme.colors.textMuted,
-    fontFamily: theme.typography.fontFamily.medium,
-  },
-  rowKm: {
-    fontSize: theme.typography.size.xs,
-    color: theme.colors.textMuted,
-    fontFamily: theme.typography.fontFamily.medium,
-    marginTop: 1,
-  },
-
-  // ── Empty ──
-  empty: {
-    alignItems: 'center',
-    paddingVertical: 60,
-    paddingHorizontal: theme.spacing.xl,
-  },
-  emptyIcon: {
-    fontSize: 48,
+  modalHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignSelf: 'center',
     marginBottom: 12,
   },
-  emptyText: {
-    fontSize: theme.typography.size.lg,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.text,
-    marginBottom: 8,
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
   },
-  emptyHint: {
-    fontSize: theme.typography.size.sm,
-    color: theme.colors.textMuted,
-    fontFamily: theme.typography.fontFamily.regular,
-    textAlign: 'center',
-    lineHeight: 20,
+  modalTitle: { color: theme.colors.text, fontSize: 18, fontWeight: '800' },
+  closeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: theme.colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  modalBody: { gap: 14, paddingBottom: 24 },
+  athleteHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.surface,
+    borderRadius: 16,
+    padding: 14,
+    gap: 12,
+  },
+  athleteAvatarWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: theme.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  athleteAvatar: { width: 48, height: 48 },
+  athleteAvatarLetter: { color: '#fff', fontSize: 20, fontWeight: '800' },
+  athleteName: { color: theme.colors.text, fontSize: 16, fontWeight: '700' },
+  athleteHandle: { color: theme.colors.textMuted, fontSize: 12 },
+  athleteTotalBox: { alignItems: 'flex-end' },
+  athleteTotalVal: { color: theme.colors.primary, fontSize: 22, fontWeight: '900' },
+  athleteTotalUnit: { color: theme.colors.textMuted, fontSize: 9, fontWeight: '700' },
+  modalSectionTitle: { color: theme.colors.text, fontSize: 14, fontWeight: '700', marginTop: 4 },
+  modalEmptyText: { color: theme.colors.textMuted, fontSize: 13 },
+  sportGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  sportMiniCard: {
+    width: '48%',
+    backgroundColor: theme.colors.surface,
+    borderRadius: 12,
+    padding: 10,
+    borderWidth: 1,
+    gap: 3,
+  },
+  sportMiniTop: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  sportMiniName: { color: theme.colors.textSecondary, fontSize: 12, fontWeight: '600' },
+  sportMiniPts: { color: theme.colors.text, fontSize: 17, fontWeight: '800' },
+  sportMiniLvl: { fontSize: 11, fontWeight: '700' },
+  lineItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: theme.colors.surface,
+    borderRadius: 12,
+    padding: 12,
+    gap: 10,
+  },
+  lineItemLabel: { color: theme.colors.text, fontSize: 13, fontWeight: '600' },
+  lineItemDate: { color: theme.colors.textMuted, fontSize: 11, marginTop: 2 },
+  lineItemPts: { color: '#4ADE80', fontSize: 15, fontWeight: '800' },
+  viewProfileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: theme.colors.primary,
+    borderRadius: 14,
+    paddingVertical: 14,
+    marginTop: 8,
+  },
+  viewProfileBtnText: { color: '#fff', fontSize: 15, fontWeight: '700' },
 });

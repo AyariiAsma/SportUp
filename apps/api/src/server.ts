@@ -24,6 +24,7 @@ import { kudosRoutes } from './modules/kudos/kudos.routes';
 import { eventExtRoutes } from './modules/events/eventExt.routes';
 import { partnerRoutes } from './modules/partners/partner.routes';
 import { chatRoutes } from './modules/chat/chat.routes';
+import { pointsRoutes } from './modules/points/points.routes';
 import { autoMigrate } from './prisma/autoMigrate';
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
@@ -121,6 +122,8 @@ export async function buildServer() {
   await app.register(eventExtRoutes, { prefix: '/api/v1/events' });
   await app.register(partnerRoutes, { prefix: '/api/v1/partners' });
   await app.register(chatRoutes, { prefix: '/api/v1/chat' });
+  await app.register(pointsRoutes, { prefix: '/api/v1/points' });
+  await app.register(pointsRoutes, { prefix: '/api/v1' });
 
   // ─── Global Error Handler ───────────────────────────
 

@@ -126,7 +126,7 @@ export default function MultiSportTrackScreen() {
       const now = new Date();
       const start = new Date(now.getTime() - elapsedSec * 1000);
 
-      await activityService.syncActivity({
+      const res = await activityService.syncActivity({
         title: title.trim() || `${selectedConfig.name} Session`,
         sportId: selectedSportId || undefined,
         sportType: mapConfigToActivityType(selectedConfig),
@@ -153,8 +153,13 @@ export default function MultiSportTrackScreen() {
 
       queryClient.invalidateQueries({ queryKey: ['activities'] });
       queryClient.invalidateQueries({ queryKey: ['feed'] });
-      Alert.alert('Saved!', `${selectedConfig.name} activity logged.`);
-      router.replace('/(app)/run/history');
+      queryClient.invalidateQueries({ queryKey: ['my-points'] });
+      const ptsMsg =
+        res.pointsAwarded && res.pointsAwarded > 0
+          ? ` (+${res.pointsAwarded} pts!)`
+          : '';
+      Alert.alert('Saved!', `${selectedConfig.name} activity logged.${ptsMsg}`);
+      router.replace(res.data?.id ? (`/(app)/run/${res.data.id}` as any) : '/(app)/run/history');
     } catch (err: any) {
       Alert.alert('Error', err?.response?.data?.message || 'Failed to save activity');
     } finally {
@@ -172,7 +177,7 @@ export default function MultiSportTrackScreen() {
     try {
       const now = new Date();
       const start = new Date(now.getTime() - durationMin * 60_000);
-      await activityService.syncActivity({
+      const res = await activityService.syncActivity({
         title: title.trim() || `${selectedConfig.name} Match (${score.trim()})`,
         sportId: selectedSportId || undefined,
         sportType: mapConfigToActivityType(selectedConfig),
@@ -200,8 +205,13 @@ export default function MultiSportTrackScreen() {
 
       queryClient.invalidateQueries({ queryKey: ['activities'] });
       queryClient.invalidateQueries({ queryKey: ['feed'] });
-      Alert.alert('Match Logged!', `${selectedConfig.name} result saved.`);
-      router.replace('/(app)/run/history');
+      queryClient.invalidateQueries({ queryKey: ['my-points'] });
+      const ptsMsg =
+        res.pointsAwarded && res.pointsAwarded > 0
+          ? ` (+${res.pointsAwarded} pts!)`
+          : '';
+      Alert.alert('Match Logged!', `${selectedConfig.name} result saved.${ptsMsg}`);
+      router.replace(res.data?.id ? (`/(app)/run/${res.data.id}` as any) : '/(app)/run/history');
     } catch (err: any) {
       Alert.alert('Error', err?.response?.data?.message || 'Failed to save match');
     } finally {

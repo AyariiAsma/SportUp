@@ -93,3 +93,20 @@ export const importGpxSchema = z.object({
 });
 
 export type ImportGpxInput = z.infer<typeof importGpxSchema>;
+
+// ─── Update Activity ─────────────────────────────────────
+
+export const updateActivitySchema = z.object({
+  title: z.string().min(1).max(200).optional(),
+  notes: z.string().max(2000).nullable().optional(),
+  visibility: z.nativeEnum(ActivityVisibility).optional(),
+  sportId: z.string().optional(),
+  distanceKm: z.number().min(0).optional(),
+  durationSec: z.number().int().min(0).optional(),
+  elevationGainM: z.number().min(0).optional(),
+  avgSpeedKmh: z.number().min(0).optional(),
+  maxSpeedKmh: z.number().min(0).optional(),
+  metadata: z.record(z.unknown()).optional(),
+});
+
+export type UpdateActivityInput = z.infer<typeof updateActivitySchema>;

@@ -1,0 +1,100 @@
+import { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { pointsService } from './points.service';
+import { SPORT_SCORING_CONFIG } from '@sportup/shared';
+
+const leaderboardQuerySchema = z.object({
+  sportId: z.string().optional(),
+  period: z.enum(['week', 'month', 'all']).optional().default('all'),
+  scope: z.enum(['global', 'friends', 'club']).optional().default('global'),
+  clubId: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+});
+
+const historyQuerySchema = z.object({
+  sportId: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+});
+
+export async function pointsRoutes(app: FastifyInstance) {
+  // ─── GET /me/points or /points/me ───────────────────────────
+  const getMePoints = async (request: any, reply: any) => {
+    const userId = request.user.id;
+    const { sportId } = request.query as { sportId?: string };
+    const data = await pointsService.getUserPointsSummary(userId, sportId);
+    return reply.send({ success: true, data });
+  };
+
+  app.get('/me', { onRequest: [app.authenticate] }, getMePoints);
+  app.get('/me/points', { onRequest: [app.authenticate] }, getMePoints);
+
+  // ─── GET /me/points/history or /points/history ──────────────
+  const getPointsHistory = async (request: any, reply: any) => {
+    const userId = request.user.id;
+    const parsed = historyQuerySchema.parse(request.query);
+    const data = await pointsService.getPointsHistory(userId, parsed);
+    return reply.send({ success: true, data: data.transactions, meta: data.meta });
+  };
+
+  app.get('/history', { onRequest: [app.authenticate] }, getPointsHistory);
+  app.get('/me/points/history', { onRequest: [app.authenticate] }, getPointsHistory);
+
+  // ─── GET /users/:userId/points (public athlete points breakdown) ───
+  app.get('/users/:userId/points', async (request, reply) => {
+    const { userId } = request.params as { userId: string };
+    const data = await pointsService.getPublicUserPointsBreakdown(userId);
+    if (!data) {
+      return reply.status(404).send({ success: false, message: 'User not found' });
+    }
+    return reply.send({ success: true, data });
+  });
+
+  // ─── GET /points/rules or /rules ─────────────────────────────
+  app.get('/rules', async (_request, reply) => {
+    return reply.send({ success: true, data: SPORT_SCORING_CONFIG });
+  });
+
+  // ─── GET /activities/:id/points ─────────────────────────────
+  const getActivityPoints = async (request: any, reply: any) => {
+    const { id } = request.params as { id: string };
+    const data = await pointsService.getActivityPoints(id);
+    return reply.send({ success: true, data });
+  };
+
+  app.get('/activities/:id', getActivityPoints);
+  app.get('/activities/:id/points', getActivityPoints);
+
+  // ─── GET /leaderboard ───────────────────────────────────────
+  const getLeaderboardHandler = async (request: any, reply: any) => {
+    let currentUserId: string | undefined;
+    try {
+      await request.jwtVerify();
+      currentUserId = request.user?.id;
+    } catch {
+      // Unauthenticated visitor is allowed
+    }
+
+    const parsed = leaderboardQuerySchema.parse(request.query);
+
+    const data = await pointsService.getLeaderboard({
+      sportId: parsed.sportId,
+      period: parsed.period,
+      scope: parsed.scope,
+      clubId: parsed.clubId,
+      currentUserId,
+      limit: parsed.limit,
+      offset: parsed.offset,
+    });
+
+    return reply.send({
+      success: true,
+      data: data.entries,
+      myRank: data.myRank,
+      meta: data.meta,
+    });
+  };
+
+  app.get('/leaderboard', getLeaderboardHandler);
+}

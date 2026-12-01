@@ -1,8 +1,10 @@
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma/client';
 import { enqueueFollowerNotifications } from '../../lib/jobs';
+import { pointsService } from '../points/points.service';
 import {
   syncActivitySchema,
+  updateActivitySchema,
   activityQuerySchema,
   importGpxSchema,
   exportToGpx,
@@ -314,11 +316,21 @@ export async function runRoutes(app: FastifyInstance) {
       app.log.warn({ err }, 'Challenge progress update error');
     }
 
+    // ─── Calculate & Record Per-Sport Points ──────────────────
+    let pointsResult: Awaited<ReturnType<typeof pointsService.recordActivityPoints>> | null = null;
+    try {
+      pointsResult = await pointsService.recordActivityPoints(runSession.id, undefined, { notify: true });
+    } catch (err) {
+      app.log.warn({ err }, 'Points calculation error');
+    }
+
     return reply.status(201).send({
       success: true,
       data: runSession,
       matchedEffortsCount,
       newPersonalRecords: newPRs,
+      pointsAwarded: pointsResult?.scoring.totalPoints ?? 0,
+      pointsBreakdown: pointsResult?.scoring ?? null,
       isDuplicate: false,
     });
   });
@@ -624,10 +636,111 @@ export async function runRoutes(app: FastifyInstance) {
       return session;
     });
 
+    let pointsResult: Awaited<ReturnType<typeof pointsService.recordActivityPoints>> | null = null;
+    try {
+      pointsResult = await pointsService.recordActivityPoints(activity.id, undefined, { notify: true });
+    } catch (err) {
+      app.log.warn({ err }, 'GPX points calculation error');
+    }
+
     return reply.status(201).send({
       success: true,
       data: activity,
+      pointsAwarded: pointsResult?.scoring.totalPoints ?? 0,
+      pointsBreakdown: pointsResult?.scoring ?? null,
       message: 'GPX activity successfully imported',
     });
+  });
+
+  // ─── 6. Edit Activity (Void & Recompute Points) ───────────
+  app.patch('/:id', async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const { id } = request.params as { id: string };
+    const body = updateActivitySchema.parse(request.body);
+
+    const existing = await prisma.runSession.findUnique({ where: { id } });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'Activity not found' });
+    }
+    if (existing.userId !== userId) {
+      return reply.status(403).send({ success: false, message: 'Forbidden' });
+    }
+
+    const distanceDelta =
+      body.distanceKm !== undefined ? body.distanceKm - existing.distanceKm : 0;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const session = await tx.runSession.update({
+        where: { id },
+        data: {
+          title: body.title ?? existing.title,
+          notes: body.notes !== undefined ? body.notes : existing.notes,
+          visibility: (body.visibility as any) ?? existing.visibility,
+          sportId: body.sportId ?? existing.sportId,
+          distanceKm: body.distanceKm ?? existing.distanceKm,
+          durationSec: body.durationSec ?? existing.durationSec,
+          elevationGainM: body.elevationGainM ?? existing.elevationGainM,
+          avgSpeedKmh: body.avgSpeedKmh ?? existing.avgSpeedKmh,
+          maxSpeedKmh: body.maxSpeedKmh ?? existing.maxSpeedKmh,
+          metadata: (body.metadata ?? existing.metadata ?? undefined) as any,
+        },
+      });
+
+      if (distanceDelta !== 0) {
+        const user = await tx.user.findUnique({
+          where: { id: userId },
+          select: { totalDistanceKm: true },
+        });
+        await tx.user.update({
+          where: { id: userId },
+          data: {
+            totalDistanceKm: Math.max(0, (user?.totalDistanceKm ?? 0) + distanceDelta),
+          },
+        });
+      }
+
+      return session;
+    });
+
+    // Void and recompute points transactions for the edited activity
+    const pointsResult = await pointsService.recordActivityPoints(updated.id, undefined, { notify: false });
+
+    return reply.send({
+      success: true,
+      data: updated,
+      pointsAwarded: pointsResult.scoring.totalPoints,
+      pointsBreakdown: pointsResult.scoring,
+    });
+  });
+
+  // ─── 7. Delete Activity (Void Points) ───────────────────────
+  app.delete('/:id', async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const { id } = request.params as { id: string };
+
+    const existing = await prisma.runSession.findUnique({ where: { id } });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'Activity not found' });
+    }
+    if (existing.userId !== userId) {
+      return reply.status(403).send({ success: false, message: 'Forbidden' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await pointsService.voidActivityPoints(id, tx);
+      const user = await tx.user.findUnique({
+        where: { id: userId },
+        select: { totalDistanceKm: true },
+      });
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          totalDistanceKm: Math.max(0, (user?.totalDistanceKm ?? 0) - existing.distanceKm),
+        },
+      });
+      await tx.runSession.delete({ where: { id } });
+    });
+
+    return reply.send({ success: true, message: 'Activity deleted and points voided' });
   });
 }
