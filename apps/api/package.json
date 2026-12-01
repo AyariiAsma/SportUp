@@ -22,6 +22,7 @@
     "@sportup/shared": "*",
     "bcrypt": "^5.1.1",
     "fastify": "^4.28.0",
+    "google-auth-library": "^11.3.4",
     "nodemailer": "^10.6.2",
     "prisma": "^5.17.0",
     "sharp": "^0.33.4",

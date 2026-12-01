@@ -5,11 +5,102 @@ import { prisma } from '../../prisma/client';
 import {
   registerSchema,
   loginSchema,
+  googleAuthSchema,
   forgotPasswordSchema,
   verifyResetCodeSchema,
   resetPasswordSchema,
 } from '@sportup/shared';
 import { resolveMailLocale, sendPasswordResetEmail } from '../../lib/mailer';
+import {
+  verifyGoogleIdToken,
+  GoogleAuthConfigError,
+  GoogleTokenInvalidError,
+  type VerifiedGoogleProfile,
+} from '../../lib/googleAuth';
+
+const USER_AUTH_SELECT = {
+  id: true,
+  email: true,
+  name: true,
+  username: true,
+  avatar: true,
+  bio: true,
+  city: true,
+  region: true,
+  locality: true,
+  country: true,
+  lat: true,
+  lng: true,
+  preferredSports: true,
+  isVerified: true,
+  isActive: true,
+  tokenVersion: true,
+  createdAt: true,
+} as const;
+
+async function issueAuthTokens(
+  app: FastifyInstance,
+  user: { id: string; email: string; tokenVersion: number }
+) {
+  const accessToken = app.jwt.sign({
+    id: user.id,
+    email: user.email,
+    tokenVersion: user.tokenVersion,
+  });
+  const refreshToken = crypto.randomBytes(64).toString('hex');
+
+  await prisma.refreshToken.create({
+    data: {
+      userId: user.id,
+      token: refreshToken,
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    },
+  });
+
+  return { accessToken, refreshToken };
+}
+
+async function generateUniqueUsername(seedInput: string): Promise<string> {
+  const cleaned = seedInput
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 20);
+  const base = cleaned.length >= 3 ? cleaned : `athlete_${cleaned || 'user'}`;
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate =
+      attempt === 0 ? base : `${base.slice(0, 22)}_${crypto.randomInt(100, 9999)}`;
+    const exists = await prisma.user.findUnique({
+      where: { username: candidate },
+      select: { id: true },
+    });
+    if (!exists) return candidate;
+  }
+
+  return `athlete_${crypto.randomBytes(5).toString('hex')}`;
+}
+
+async function verifyGoogleTokenOrSendError(
+  idToken: string,
+  reply: any
+): Promise<VerifiedGoogleProfile | null> {
+  try {
+    return await verifyGoogleIdToken(idToken);
+  } catch (err: any) {
+    if (err instanceof GoogleAuthConfigError) {
+      reply.status(503).send({ success: false, message: err.message });
+      return null;
+    }
+    if (err instanceof GoogleTokenInvalidError) {
+      reply.status(401).send({ success: false, message: err.message });
+      return null;
+    }
+    reply.status(401).send({ success: false, message: 'Google authentication failed' });
+    return null;
+  }
+}
 
 const MAX_RESET_ATTEMPTS = 5;
 const RESET_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -540,4 +631,334 @@ export async function authRoutes(app: FastifyInstance) {
       });
     }
   );
+
+  // ─── Google OAuth Sign-In / Sign-Up ───────────────────
+
+  app.post('/google', async (request, reply) => {
+    const body = googleAuthSchema.parse(request.body);
+    const googleProfile = await verifyGoogleTokenOrSendError(body.idToken, reply);
+    if (!googleProfile) return;
+
+    let isNewUser = false;
+
+    const existingOAuth = await prisma.oAuthAccount.findUnique({
+      where: {
+        provider_providerId: {
+          provider: 'google',
+          providerId: googleProfile.sub,
+        },
+      },
+      include: {
+        user: { select: USER_AUTH_SELECT },
+      },
+    });
+
+    let user = existingOAuth?.user || null;
+
+    if (!user) {
+      // Check legacy googleId or existing email user to auto-link safely
+      const candidateUser = await prisma.user.findFirst({
+        where: {
+          OR: [
+            { googleId: googleProfile.sub },
+            { email: { equals: googleProfile.email, mode: 'insensitive' } },
+          ],
+        },
+        select: USER_AUTH_SELECT,
+      });
+
+      if (candidateUser) {
+        if (!candidateUser.isActive) {
+          return reply.status(403).send({
+            success: false,
+            message: 'Account has been deactivated',
+          });
+        }
+
+        user = await prisma.$transaction(async (tx) => {
+          await tx.oAuthAccount.upsert({
+            where: {
+              provider_providerId: {
+                provider: 'google',
+                providerId: googleProfile.sub,
+              },
+            },
+            create: {
+              userId: candidateUser.id,
+              provider: 'google',
+              providerId: googleProfile.sub,
+              email: googleProfile.email,
+            },
+            update: {
+              email: googleProfile.email,
+            },
+          });
+
+          return tx.user.update({
+            where: { id: candidateUser.id },
+            data: {
+              googleId: googleProfile.sub,
+              isVerified: true,
+              avatar: candidateUser.avatar || googleProfile.picture || undefined,
+              isOnline: true,
+              lastSeenAt: new Date(),
+            },
+            select: USER_AUTH_SELECT,
+          });
+        });
+      } else {
+        const username = await generateUniqueUsername(googleProfile.email.split('@')[0]);
+        isNewUser = true;
+
+        user = await prisma.$transaction(async (tx) => {
+          const created = await tx.user.create({
+            data: {
+              email: googleProfile.email,
+              name: googleProfile.name,
+              username,
+              avatar: googleProfile.picture || null,
+              googleId: googleProfile.sub,
+              passwordHash: null,
+              isVerified: true,
+              isOnline: true,
+              lastSeenAt: new Date(),
+            },
+            select: USER_AUTH_SELECT,
+          });
+
+          await tx.userSettings.create({
+            data: { userId: created.id },
+          });
+
+          await tx.oAuthAccount.create({
+            data: {
+              userId: created.id,
+              provider: 'google',
+              providerId: googleProfile.sub,
+              email: googleProfile.email,
+            },
+          });
+
+          return created;
+        });
+      }
+    } else {
+      if (!user.isActive) {
+        return reply.status(403).send({
+          success: false,
+          message: 'Account has been deactivated',
+        });
+      }
+
+      user = await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          googleId: googleProfile.sub,
+          isVerified: true,
+          isOnline: true,
+          lastSeenAt: new Date(),
+        },
+        select: USER_AUTH_SELECT,
+      });
+    }
+
+    const tokens = await issueAuthTokens(app, user);
+    const { isActive: _active, tokenVersion: _tv, ...safeUser } = user;
+
+    return reply.status(200).send({
+      success: true,
+      data: {
+        user: safeUser,
+        tokens,
+        isNewUser,
+      },
+    });
+  });
+
+  // ─── Connected OAuth Accounts ─────────────────────────
+
+  app.get('/connected-accounts', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        email: true,
+        passwordHash: true,
+        googleId: true,
+        createdAt: true,
+        oauthAccounts: {
+          select: {
+            provider: true,
+            email: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
+
+    if (!user) {
+      return reply.status(404).send({ success: false, message: 'User not found' });
+    }
+
+    const accounts = [...user.oauthAccounts];
+    if (user.googleId && !accounts.some((a) => a.provider === 'google')) {
+      accounts.push({
+        provider: 'google',
+        email: user.email,
+        createdAt: user.createdAt,
+      });
+    }
+
+    return reply.send({
+      success: true,
+      data: {
+        hasPassword: Boolean(user.passwordHash),
+        accounts,
+      },
+    });
+  });
+
+  app.post('/google/link', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const body = googleAuthSchema.parse(request.body);
+    const googleProfile = await verifyGoogleTokenOrSendError(body.idToken, reply);
+    if (!googleProfile) return;
+
+    const existingOwner = await prisma.oAuthAccount.findUnique({
+      where: {
+        provider_providerId: {
+          provider: 'google',
+          providerId: googleProfile.sub,
+        },
+      },
+      select: { userId: true },
+    });
+
+    if (existingOwner && existingOwner.userId !== userId) {
+      return reply.status(409).send({
+        success: false,
+        message: 'This Google account is already linked to another SportUp account.',
+      });
+    }
+
+    const legacyOwner = await prisma.user.findFirst({
+      where: {
+        googleId: googleProfile.sub,
+        NOT: { id: userId },
+      },
+      select: { id: true },
+    });
+
+    if (legacyOwner) {
+      return reply.status(409).send({
+        success: false,
+        message: 'This Google account is already linked to another SportUp account.',
+      });
+    }
+
+    const userExistingGoogle = await prisma.oAuthAccount.findFirst({
+      where: { userId, provider: 'google' },
+      select: { id: true, providerId: true },
+    });
+
+    if (userExistingGoogle && userExistingGoogle.providerId !== googleProfile.sub) {
+      return reply.status(409).send({
+        success: false,
+        message: 'Another Google account is already linked to your profile. Unlink it first.',
+      });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.oAuthAccount.upsert({
+        where: {
+          provider_providerId: {
+            provider: 'google',
+            providerId: googleProfile.sub,
+          },
+        },
+        create: {
+          userId,
+          provider: 'google',
+          providerId: googleProfile.sub,
+          email: googleProfile.email,
+        },
+        update: {
+          email: googleProfile.email,
+        },
+      });
+
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          googleId: googleProfile.sub,
+          isVerified: true,
+        },
+      });
+    });
+
+    return reply.send({
+      success: true,
+      data: {
+        provider: 'google',
+        email: googleProfile.email,
+      },
+      message: 'Google account linked successfully.',
+    });
+  });
+
+  app.delete('/google/unlink', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        passwordHash: true,
+        googleId: true,
+        oauthAccounts: {
+          select: { id: true, provider: true },
+        },
+      },
+    });
+
+    if (!user) {
+      return reply.status(404).send({ success: false, message: 'User not found' });
+    }
+
+    const hasGoogleLinked =
+      user.oauthAccounts.some((acc) => acc.provider === 'google') || Boolean(user.googleId);
+
+    if (!hasGoogleLinked) {
+      return reply.status(404).send({
+        success: false,
+        message: 'No Google account is linked to your profile.',
+      });
+    }
+
+    const hasPassword = Boolean(user.passwordHash);
+    const otherOAuthCount = user.oauthAccounts.filter((acc) => acc.provider !== 'google').length;
+
+    if (!hasPassword && otherOAuthCount === 0) {
+      return reply.status(400).send({
+        success: false,
+        message:
+          'Cannot unlink Google because it is your only login method. Use Forgot Password to set a password first.',
+      });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.oAuthAccount.deleteMany({
+        where: { userId, provider: 'google' },
+      });
+
+      await tx.user.update({
+        where: { id: userId },
+        data: { googleId: null },
+      });
+    });
+
+    return reply.send({
+      success: true,
+      message: 'Google account unlinked.',
+    });
+  });
 }

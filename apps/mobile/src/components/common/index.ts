@@ -6,3 +6,4 @@ export * from './TextInput';
 export * from './Select';
 export * from './SportSwitcherChips';
 export * from './PointsBreakdownCard';
+export * from './GoogleSignInButton';

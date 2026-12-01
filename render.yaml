@@ -39,3 +39,5 @@ services:
         sync: false
       - key: MAIL_FROM
         value: "SportUp <onboarding@resend.dev>"
+      - key: GOOGLE_CLIENT_IDS
+        sync: false

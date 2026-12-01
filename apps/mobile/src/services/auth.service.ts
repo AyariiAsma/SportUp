@@ -1,5 +1,6 @@
 import { api } from './api';
 import { storage } from '../utils/storage';
+import { signOutGoogleSafely } from '../utils/googleAuth';
 import { useAuthStore } from '../stores/auth.store';
 import { useOnboardingStore } from '../stores/onboarding.store';
 import type {
@@ -9,6 +10,7 @@ import type {
   VerifyResetCodeInput,
   ResetPasswordInput,
   AuthResponse,
+  ConnectedAccountsResponse,
   ApiResponse,
   UserProfile,
 } from '@sportup/shared';
@@ -51,6 +53,7 @@ export const authService = {
     } finally {
       await storage.deleteItem('access_token');
       await storage.deleteItem('refresh_token');
+      await signOutGoogleSafely();
       useAuthStore.getState().logout();
     }
   },
@@ -59,6 +62,42 @@ export const authService = {
     const response = await api.get<ApiResponse<UserProfile>>('/users/me');
     useAuthStore.getState().setUser(response.data.data);
     return response.data.data;
+  },
+
+  async loginWithGoogle(idToken: string): Promise<AuthResponse> {
+    const response = await api.post<ApiResponse<AuthResponse>>('/auth/google', { idToken });
+    const { user, tokens, isNewUser } = response.data.data;
+
+    await storage.setItem('access_token', tokens.accessToken);
+    await storage.setItem('refresh_token', tokens.refreshToken);
+
+    if (isNewUser) {
+      await storage.deleteItem('onboarding_completed');
+      useOnboardingStore.getState().resetOnboardingState();
+    }
+
+    useAuthStore.getState().setUser(user);
+    return response.data.data;
+  },
+
+  async getConnectedAccounts(): Promise<ConnectedAccountsResponse> {
+    const response = await api.get<ApiResponse<ConnectedAccountsResponse>>(
+      '/auth/connected-accounts'
+    );
+    return response.data.data;
+  },
+
+  async linkGoogleAccount(idToken: string): Promise<{ provider: string; email?: string }> {
+    const response = await api.post<ApiResponse<{ provider: string; email?: string }>>(
+      '/auth/google/link',
+      { idToken }
+    );
+    return response.data.data;
+  },
+
+  async unlinkGoogleAccount(): Promise<void> {
+    await api.delete('/auth/google/unlink');
+    await signOutGoogleSafely();
   },
 
   async forgotPassword(data: ForgotPasswordInput): Promise<{ message: string }> {

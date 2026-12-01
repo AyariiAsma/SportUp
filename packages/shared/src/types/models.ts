@@ -258,9 +258,21 @@ export interface AuthTokens {
   refreshToken: string;
 }
 
+export interface ConnectedAccount {
+  provider: string;
+  email?: string | null;
+  createdAt: string;
+}
+
+export interface ConnectedAccountsResponse {
+  hasPassword: boolean;
+  accounts: ConnectedAccount[];
+}
+
 export interface AuthResponse {
   user: User;
   tokens: AuthTokens;
+  isNewUser?: boolean;
 }
 
 // ─── Location ────────────────────────────────────────────

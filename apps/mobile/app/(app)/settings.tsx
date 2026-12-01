@@ -7,19 +7,93 @@ import {
   TouchableOpacity,
   Switch,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../../src/theme';
 import { useAuthStore } from '../../src/stores/auth.store';
+import { authService } from '../../src/services/auth.service';
+import { promptGoogleIdToken, GoogleSignInClientError } from '../../src/utils/googleAuth';
 import { setLanguage } from '../../src/i18n';
 import { useTranslation } from 'react-i18next';
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { logout } = useAuthStore();
   const { t, i18n } = useTranslation();
+
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const { data: connectedData, isLoading: loadingConnected } = useQuery({
+    queryKey: ['connected-accounts'],
+    queryFn: () => authService.getConnectedAccounts(),
+  });
+
+  const googleAccount = connectedData?.accounts?.find((a) => a.provider === 'google');
+  const otherOAuthCount =
+    connectedData?.accounts?.filter((a) => a.provider !== 'google').length || 0;
+  const canUnlinkGoogle = Boolean(connectedData?.hasPassword || otherOAuthCount > 0);
+
+  const handleLinkGoogle = async () => {
+    if (googleBusy) return;
+    setGoogleBusy(true);
+    try {
+      const idToken = await promptGoogleIdToken();
+      await authService.linkGoogleAccount(idToken);
+      await queryClient.invalidateQueries({ queryKey: ['connected-accounts'] });
+      Alert.alert('Connected', 'Your Google account is now linked.');
+    } catch (err: any) {
+      if (err instanceof GoogleSignInClientError && err.code === 'CANCELLED') {
+        return;
+      }
+      Alert.alert(
+        'Google Link Failed',
+        err?.response?.data?.message || err?.message || 'Could not link Google account.'
+      );
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleUnlinkGoogle = () => {
+    if (!canUnlinkGoogle) {
+      Alert.alert(
+        'Cannot Unlink Google',
+        'Google is your only sign-in method. Please set a password using Forgot Password before unlinking.'
+      );
+      return;
+    }
+
+    Alert.alert(
+      'Unlink Google Account',
+      'Are you sure you want to disconnect Google from your SportUp account?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Unlink',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setGoogleBusy(true);
+              await authService.unlinkGoogleAccount();
+              await queryClient.invalidateQueries({ queryKey: ['connected-accounts'] });
+              Alert.alert('Unlinked', 'Google account disconnected.');
+            } catch (err: any) {
+              Alert.alert(
+                'Unlink Failed',
+                err?.response?.data?.message || err?.message || 'Could not unlink Google.'
+              );
+            } finally {
+              setGoogleBusy(false);
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const [units, setUnits] = useState<'metric' | 'imperial'>('metric');
   const [notifyKudos, setNotifyKudos] = useState(true);
@@ -186,6 +260,58 @@ export default function SettingsScreen() {
           </View>
         </View>
 
+        {/* Connected Accounts */}
+        <View style={styles.section}>
+          <Text style={styles.sectionHeader}>Connected Accounts</Text>
+          <View style={styles.card}>
+            <View style={styles.row}>
+              <View style={[styles.rowLeft, { flex: 1 }]}>
+                <Ionicons name="logo-google" size={18} color="#FFFFFF" />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowLabel} maxFontSizeMultiplier={1.3}>
+                    Google
+                  </Text>
+                  <Text style={styles.connectedSub} maxFontSizeMultiplier={1.3} numberOfLines={1}>
+                    {loadingConnected
+                      ? 'Checking...'
+                      : googleAccount
+                        ? `Connected${googleAccount.email ? ` (${googleAccount.email})` : ''}`
+                        : 'Not connected'}
+                  </Text>
+                </View>
+              </View>
+
+              {googleBusy ? (
+                <ActivityIndicator size="small" color={theme.colors.primary} />
+              ) : googleAccount ? (
+                <TouchableOpacity
+                  onPress={handleUnlinkGoogle}
+                  style={[
+                    styles.linkBadgeBtn,
+                    !canUnlinkGoogle && styles.linkBadgeBtnMuted,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.linkBadgeText,
+                      !canUnlinkGoogle && styles.linkBadgeTextMuted,
+                    ]}
+                    maxFontSizeMultiplier={1.3}
+                  >
+                    {canUnlinkGoogle ? 'Unlink' : 'Primary'}
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity onPress={handleLinkGoogle} style={styles.connectBtn}>
+                  <Text style={styles.connectBtnText} maxFontSizeMultiplier={1.3}>
+                    Connect
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
+        </View>
+
         {/* Account Actions */}
         <View style={styles.section}>
           <Text style={styles.sectionHeader}>{t('settings.account')}</Text>
@@ -268,5 +394,27 @@ const styles = StyleSheet.create({
   },
   rowLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   rowLabel: { fontSize: theme.typography.size.sm, color: theme.colors.text, fontWeight: '500' },
+  connectedSub: { fontSize: 12, color: theme.colors.textMuted, marginTop: 2 },
+  connectBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 14,
+    backgroundColor: theme.colors.primary,
+  },
+  connectBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  linkBadgeBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.45)',
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+  },
+  linkBadgeBtnMuted: {
+    borderColor: 'rgba(255,255,255,0.14)',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+  },
+  linkBadgeText: { color: '#FCA5A5', fontSize: 12, fontWeight: '700' },
+  linkBadgeTextMuted: { color: theme.colors.textMuted },
   divider: { height: 1, backgroundColor: 'rgba(255,255,255,0.04)' },
 });

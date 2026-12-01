@@ -4,7 +4,7 @@ import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { registerSchema, type RegisterInput } from '@sportup/shared';
 import { theme } from '../../src/theme';
-import { AppTextInput, FormScreen, StickyActionBar } from '../../src/components/common';
+import { AppTextInput, FormScreen, StickyActionBar, GoogleSignInButton } from '../../src/components/common';
 import { authService } from '../../src/services/auth.service';
 import { useState } from 'react';
 
@@ -55,6 +55,18 @@ export default function RegisterScreen() {
       <View style={styles.header}>
         <Text style={styles.title} maxFontSizeMultiplier={1.3}>Create Account</Text>
         <Text style={styles.subtitle} maxFontSizeMultiplier={1.3}>Join SportUp and get active today.</Text>
+      </View>
+
+      <GoogleSignInButton
+        label="Continue with Google"
+        disabled={isLoading}
+        style={{ marginBottom: theme.spacing.md }}
+      />
+
+      <View style={styles.orRow}>
+        <View style={styles.orLine} />
+        <Text style={styles.orText} maxFontSizeMultiplier={1.3}>OR SIGN UP WITH EMAIL</Text>
+        <View style={styles.orLine} />
       </View>
 
       <View style={styles.form}>
@@ -158,6 +170,23 @@ const styles = StyleSheet.create({
   },
   form: {
     marginBottom: theme.spacing.md,
+  },
+  orRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: theme.spacing.md,
+  },
+  orLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  orText: {
+    color: theme.colors.textMuted,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.6,
   },
   footerRow: {
     flexDirection: 'row',

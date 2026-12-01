@@ -87,6 +87,7 @@ model User {
   settings        UserSettings?
   refreshTokens   RefreshToken[]
   passwordResetTokens PasswordResetToken[]
+  oauthAccounts   OAuthAccount[]
   comments        Comment[]
   likes           Like[]
   receivedInvitations EventInvitation[] @relation("Invitee")
@@ -676,6 +677,22 @@ model PasswordResetToken {
   @@index([expiresAt])
   @@index([userId, expiresAt])
   @@map("password_reset_tokens")
+}
+
+// ─── OAUTH CONNECTED ACCOUNTS ───────────────────────────
+
+model OAuthAccount {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider   String   // "google" | "apple"
+  providerId String   // Provider's immutable subject ID ("sub")
+  email      String?
+  createdAt  DateTime @default(now())
+
+  @@unique([provider, providerId])
+  @@index([userId])
+  @@map("oauth_accounts")
 }
 
 // ─── SEGMENTS & LEADERBOARDS ─────────────────────────────

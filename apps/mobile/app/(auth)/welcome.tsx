@@ -2,6 +2,7 @@ import { View, Text, StyleSheet, Image, SafeAreaView } from 'react-native';
 import { useRouter } from 'expo-router';
 import { theme } from '../../src/theme';
 import { Button } from '../../src/components/common/Button';
+import { GoogleSignInButton } from '../../src/components/common/GoogleSignInButton';
 
 export default function WelcomeScreen() {
   const router = useRouter();
@@ -33,6 +34,9 @@ export default function WelcomeScreen() {
               size="lg"
               style={{ marginTop: theme.spacing.md }}
               onPress={() => router.push('/(auth)/login')}
+            />
+            <GoogleSignInButton
+              style={{ marginTop: theme.spacing.md }}
             />
           </View>
         </View>
