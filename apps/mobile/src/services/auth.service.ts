@@ -2,7 +2,16 @@ import { api } from './api';
 import { storage } from '../utils/storage';
 import { useAuthStore } from '../stores/auth.store';
 import { useOnboardingStore } from '../stores/onboarding.store';
-import type { LoginInput, RegisterInput, AuthResponse, ApiResponse, UserProfile } from '@sportup/shared';
+import type {
+  LoginInput,
+  RegisterInput,
+  ForgotPasswordInput,
+  VerifyResetCodeInput,
+  ResetPasswordInput,
+  AuthResponse,
+  ApiResponse,
+  UserProfile,
+} from '@sportup/shared';
 
 export const authService = {
   async login(data: LoginInput): Promise<AuthResponse> {
@@ -50,6 +59,38 @@ export const authService = {
     const response = await api.get<ApiResponse<UserProfile>>('/users/me');
     useAuthStore.getState().setUser(response.data.data);
     return response.data.data;
+  },
+
+  async forgotPassword(data: ForgotPasswordInput): Promise<{ message: string }> {
+    const response = await api.post<ApiResponse<unknown> & { message?: string }>(
+      '/auth/forgot-password',
+      data
+    );
+    return {
+      message:
+        response.data.message ||
+        'If an account exists with this email, a 6-digit verification code has been sent.',
+    };
+  },
+
+  async verifyResetCode(data: VerifyResetCodeInput): Promise<{ message: string }> {
+    const response = await api.post<ApiResponse<unknown> & { message?: string }>(
+      '/auth/verify-reset-code',
+      data
+    );
+    return {
+      message: response.data.message || 'Verification code verified.',
+    };
+  },
+
+  async resetPassword(data: ResetPasswordInput): Promise<{ message: string }> {
+    const response = await api.post<ApiResponse<unknown> & { message?: string }>(
+      '/auth/reset-password',
+      data
+    );
+    return {
+      message: response.data.message || 'Password reset successfully.',
+    };
   },
 
   async initializeAuth(): Promise<void> {

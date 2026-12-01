@@ -24,12 +24,37 @@ export const loginSchema = z.object({
 });
 
 export const forgotPasswordSchema = z.object({
-  email: z.string().email('Invalid email address'),
+  email: z
+    .string()
+    .trim()
+    .email('Invalid email address')
+    .transform((v) => v.toLowerCase()),
+  locale: z.enum(['en', 'fr', 'ar']).optional(),
+});
+
+export const verifyResetCodeSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .email('Invalid email address')
+    .transform((v) => v.toLowerCase()),
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Enter the 6-digit verification code'),
 });
 
 export const resetPasswordSchema = z.object({
-  token: z.string().min(1),
-  password: z
+  email: z
+    .string()
+    .trim()
+    .email('Invalid email address')
+    .transform((v) => v.toLowerCase()),
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Enter the 6-digit verification code'),
+  newPassword: z
     .string()
     .min(8, 'Password must be at least 8 characters')
     .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
@@ -160,6 +185,9 @@ export const createReportSchema = z.object({
 
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+export type VerifyResetCodeInput = z.infer<typeof verifyResetCodeSchema>;
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 export type CreateEventInput = z.infer<typeof createEventSchema>;
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;

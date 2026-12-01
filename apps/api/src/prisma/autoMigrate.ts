@@ -9,6 +9,18 @@ export async function autoMigrate() {
   // Step 1: Ensure critical columns exist immediately with raw SQL
   try {
     await prisma.$executeRawUnsafe(`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "expoPushToken" TEXT;`);
+    await prisma.$executeRawUnsafe(`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "tokenVersion" INTEGER NOT NULL DEFAULT 0;`);
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "password_reset_tokens" (
+        "id" TEXT PRIMARY KEY,
+        "userId" TEXT NOT NULL,
+        "codeHash" TEXT NOT NULL,
+        "expiresAt" TIMESTAMP(3) NOT NULL,
+        "usedAt" TIMESTAMP(3),
+        "attempts" INTEGER NOT NULL DEFAULT 0,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
     await prisma.$executeRawUnsafe(`ALTER TABLE "sports" ADD COLUMN IF NOT EXISTS "trackingMode" TEXT NOT NULL DEFAULT 'GPS';`);
     await prisma.$executeRawUnsafe(`ALTER TABLE "sports" ADD COLUMN IF NOT EXISTS "metadata" JSONB;`);
     await prisma.$executeRawUnsafe(`ALTER TABLE "posts" ADD COLUMN IF NOT EXISTS "sportId" TEXT;`);

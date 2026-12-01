@@ -35,3 +35,7 @@ services:
         value: ./uploads
       - key: MAX_FILE_SIZE_MB
         value: "10"
+      - key: MAIL_PROVIDER_KEY
+        sync: false
+      - key: MAIL_FROM
+        value: "SportUp <onboarding@resend.dev>"

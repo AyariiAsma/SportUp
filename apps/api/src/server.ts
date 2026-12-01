@@ -71,6 +71,20 @@ export async function buildServer() {
   app.decorate('authenticate', async function (request: any, reply: any) {
     try {
       await request.jwtVerify();
+      const payload = request.user as { id?: string; tokenVersion?: number };
+      if (!payload?.id) {
+        return reply.status(401).send({ success: false, message: 'Unauthorized' });
+      }
+      const user = await prisma.user.findUnique({
+        where: { id: payload.id },
+        select: { isActive: true, tokenVersion: true },
+      });
+      if (!user || !user.isActive || (payload.tokenVersion ?? 0) !== user.tokenVersion) {
+        return reply.status(401).send({
+          success: false,
+          message: 'Session expired. Please log in again.',
+        });
+      }
     } catch (err) {
       reply.status(401).send({ success: false, message: 'Unauthorized' });
     }

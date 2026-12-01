@@ -68,6 +68,7 @@ model User {
   appleId         String?      @unique
   isVerified      Boolean      @default(false)
   isActive        Boolean  @default(true)
+  tokenVersion    Int      @default(0)
   isOnline        Boolean  @default(false)
   lastSeenAt      DateTime?
   expoPushToken   String?
@@ -85,6 +86,7 @@ model User {
   notifications   Notification[]
   settings        UserSettings?
   refreshTokens   RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
   comments        Comment[]
   likes           Like[]
   receivedInvitations EventInvitation[] @relation("Invitee")
@@ -656,6 +658,24 @@ model RefreshToken {
 
   @@index([userId])
   @@map("refresh_tokens")
+}
+
+// ─── PASSWORD RESET TOKENS ──────────────────────────────
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String
+  expiresAt DateTime
+  usedAt    DateTime?
+  attempts  Int       @default(0)
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@index([userId, expiresAt])
+  @@map("password_reset_tokens")
 }
 
 // ─── SEGMENTS & LEADERBOARDS ─────────────────────────────
