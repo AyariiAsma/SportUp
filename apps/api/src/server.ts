@@ -122,6 +122,7 @@ export async function buildServer() {
   await app.register(eventExtRoutes, { prefix: '/api/v1/events' });
   await app.register(partnerRoutes, { prefix: '/api/v1/partners' });
   await app.register(chatRoutes, { prefix: '/api/v1/chat' });
+  await app.register(chatRoutes, { prefix: '/api/v1' });
   await app.register(pointsRoutes, { prefix: '/api/v1/points' });
   await app.register(pointsRoutes, { prefix: '/api/v1' });
 

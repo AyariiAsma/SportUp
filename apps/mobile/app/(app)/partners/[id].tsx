@@ -17,6 +17,7 @@ import { format } from 'date-fns';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../../../src/theme';
 import { partnerService } from '../../../src/services/partner.service';
+import { chatService } from '../../../src/services/chat.service';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { Button } from '../../../src/components/common/Button';
 import { AppTextInput } from '../../../src/components/common/AppTextInput';
@@ -150,10 +151,25 @@ export default function PartnerRequestDetailScreen() {
         {!isAuthor && (
           <View style={styles.actionBox}>
             {item.myJoinRequest ? (
-              <View style={styles.statusBanner}>
-                <Text style={styles.statusBannerText}>
-                  Your status: {item.myJoinRequest.status}
-                </Text>
+              <View style={{ gap: 10 }}>
+                <View style={styles.statusBanner}>
+                  <Text style={styles.statusBannerText}>
+                    Your status: {item.myJoinRequest.status}
+                  </Text>
+                </View>
+                {item.myJoinRequest.status === 'ACCEPTED' && (
+                  <Button
+                    title="💬 Message Host"
+                    onPress={async () => {
+                      try {
+                        const conv = await chatService.getOrCreateDirect(item.authorId);
+                        router.push(`/(app)/chat/${conv.id}` as any);
+                      } catch (err: any) {
+                        Alert.alert('Error', err?.response?.data?.message || 'Cannot open chat');
+                      }
+                    }}
+                  />
+                )}
               </View>
             ) : item.status === 'OPEN' ? (
               <>
@@ -206,6 +222,21 @@ export default function PartnerRequestDetailScreen() {
                         <Ionicons name="close" size={18} color="#fff" />
                       </TouchableOpacity>
                     </View>
+                  )}
+                  {req.status === 'ACCEPTED' && (
+                    <TouchableOpacity
+                      style={[styles.acceptBtn, { backgroundColor: theme.colors.primary, width: 'auto', paddingHorizontal: 12 }]}
+                      onPress={async () => {
+                        try {
+                          const conv = await chatService.getOrCreateDirect(req.requesterId);
+                          router.push(`/(app)/chat/${conv.id}` as any);
+                        } catch (err: any) {
+                          Alert.alert('Error', err?.response?.data?.message || 'Cannot open chat');
+                        }
+                      }}
+                    >
+                      <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Message</Text>
+                    </TouchableOpacity>
                   )}
                 </View>
               ))

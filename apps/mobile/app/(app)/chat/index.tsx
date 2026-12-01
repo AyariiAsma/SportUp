@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
+  Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
@@ -15,27 +16,34 @@ import { formatDistanceToNow } from 'date-fns';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../../../src/theme';
 import { chatService, type ConversationItem } from '../../../src/services/chat.service';
+import { resolveMediaUrl } from '../../../src/services/post.service';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { Button } from '../../../src/components/common/Button';
+import { AppTextInput } from '../../../src/components/common/AppTextInput';
 
 export default function ChatListScreen() {
   const router = useRouter();
   const { user } = useAuthStore();
+  const [search, setSearch] = useState('');
 
   const { data: conversations = [], isLoading, error, refetch } = useQuery({
-    queryKey: ['conversations'],
-    queryFn: () => chatService.listConversations(),
+    queryKey: ['conversations', search],
+    queryFn: () => chatService.listConversations(search),
     refetchInterval: 10000,
   });
 
+  const getOtherMember = (conv: ConversationItem) =>
+    conv.members.find((m) => m.userId !== user?.id)?.user;
+
   const getDisplayTitle = (conv: ConversationItem) => {
     if (conv.title) return conv.title;
-    const other = conv.members.find((m) => m.userId !== user?.id);
-    return other?.user.name || 'Direct Chat';
+    const other = getOtherMember(conv);
+    return other?.name || 'Direct Chat';
   };
 
   const renderItem = ({ item }: { item: ConversationItem }) => {
     const title = getDisplayTitle(item);
+    const other = item.type === 'DIRECT' ? getOtherMember(item) : undefined;
     const preview = item.lastMessage
       ? `${item.lastMessage.sender.name.split(' ')[0]}: ${
           item.lastMessage.text || (item.lastMessage.imageUrl ? 'Photo' : 'Shared item')
@@ -49,17 +57,22 @@ export default function ChatListScreen() {
         activeOpacity={0.85}
       >
         <View style={styles.avatar}>
-          <Ionicons
-            name={
-              item.type === 'EVENT'
-                ? 'calendar'
-                : item.type === 'GROUP'
-                ? 'people'
-                : 'person'
-            }
-            size={20}
-            color="#fff"
-          />
+          {other?.avatar ? (
+            <Image source={{ uri: resolveMediaUrl(other.avatar) }} style={styles.avatarImg} />
+          ) : (
+            <Ionicons
+              name={
+                item.type === 'EVENT'
+                  ? 'calendar'
+                  : item.type === 'GROUP'
+                  ? 'people'
+                  : 'person'
+              }
+              size={20}
+              color="#fff"
+            />
+          )}
+          {other?.isOnline ? <View style={styles.onlineDot} /> : null}
         </View>
 
         <View style={{ flex: 1 }}>
@@ -98,12 +111,33 @@ export default function ChatListScreen() {
           <Ionicons name="arrow-back" size={22} color={theme.colors.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Messages</Text>
-        <TouchableOpacity
-          onPress={() => router.push('/(app)/chat/new-group' as any)}
-          style={styles.addBtn}
-        >
-          <Ionicons name="people-outline" size={20} color="#fff" />
-        </TouchableOpacity>
+        <View style={styles.headerRight}>
+          <TouchableOpacity
+            onPress={() => router.push('/(app)/chat/new-group' as any)}
+            style={styles.iconBtn}
+            accessibilityLabel="New Group Chat"
+          >
+            <Ionicons name="people-outline" size={20} color={theme.colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push('/(app)/chat/new-direct' as any)}
+            style={styles.addBtn}
+            accessibilityLabel="New Direct Message"
+          >
+            <Ionicons name="create-outline" size={20} color="#fff" />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <View style={styles.searchWrap}>
+        <AppTextInput
+          placeholder="Search conversations or athletes..."
+          value={search}
+          onChangeText={setSearch}
+          returnKeyType="search"
+          leftIcon={<Ionicons name="search-outline" size={18} color="#94A3B8" />}
+          containerStyle={{ marginBottom: 8 }}
+        />
       </View>
 
       {isLoading ? (
@@ -122,6 +156,7 @@ export default function ChatListScreen() {
           keyExtractor={(c) => c.id}
           renderItem={renderItem}
           contentContainerStyle={styles.list}
+          keyboardShouldPersistTaps="handled"
           refreshControl={
             <RefreshControl
               refreshing={isLoading}
@@ -133,11 +168,13 @@ export default function ChatListScreen() {
             <View style={styles.center}>
               <Ionicons name="chatbubbles-outline" size={48} color={theme.colors.textMuted} />
               <Text style={styles.emptyText}>
-                No conversations yet. Find a training partner or join an event!
+                {search.trim()
+                  ? 'No conversations match your search.'
+                  : 'No conversations yet. Start a direct message or join a group run!'}
               </Text>
               <Button
-                title="Create Group Chat"
-                onPress={() => router.push('/(app)/chat/new-group' as any)}
+                title="New Message"
+                onPress={() => router.push('/(app)/chat/new-direct' as any)}
               />
             </View>
           }
@@ -153,7 +190,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 10,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   iconBtn: {
     width: 40,
@@ -172,6 +216,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   headerTitle: { color: theme.colors.text, fontSize: 19, fontWeight: '700' },
+  searchWrap: { paddingHorizontal: 16 },
   list: { paddingHorizontal: 16, gap: 10, paddingBottom: 32 },
   row: {
     flexDirection: 'row',
@@ -188,6 +233,23 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+  },
+  avatarImg: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+  },
+  onlineDot: {
+    position: 'absolute',
+    bottom: 1,
+    right: 1,
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    backgroundColor: '#4ADE80',
+    borderWidth: 2,
+    borderColor: theme.colors.surface,
   },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   name: { flex: 1, color: theme.colors.text, fontSize: 15, fontWeight: '700' },

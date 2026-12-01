@@ -7,6 +7,7 @@ export interface ChatUser {
   username: string;
   avatar?: string | null;
   isOnline?: boolean;
+  lastSeenAt?: string | null;
 }
 
 export interface ChatMember {
@@ -45,6 +46,7 @@ export interface ConversationItem {
   updatedAt: string;
   myRole: 'ADMIN' | 'MEMBER';
   muted: boolean;
+  isBlockedByMe?: boolean;
   lastReadAt: string;
   unreadCount: number;
   members: ChatMember[];
@@ -58,13 +60,24 @@ export function getChatWsUrl(token: string): string {
 }
 
 export const chatService = {
-  async listConversations(): Promise<ConversationItem[]> {
-    const res = await api.get<ApiResponse<ConversationItem[]>>('/chat/conversations');
+  async listConversations(q?: string): Promise<ConversationItem[]> {
+    const res = await api.get<ApiResponse<ConversationItem[]>>('/chat/conversations', {
+      params: q?.trim() ? { q: q.trim() } : undefined,
+    });
     return res.data.data || [];
   },
 
-  async getOrCreateDirect(targetUserId: string): Promise<ConversationItem> {
-    const res = await api.post<ApiResponse<ConversationItem>>('/chat/direct', { targetUserId });
+  async getConversation(conversationId: string): Promise<ConversationItem> {
+    const res = await api.get<ApiResponse<ConversationItem>>(
+      `/chat/conversations/${conversationId}`
+    );
+    return res.data.data;
+  },
+
+  async getOrCreateDirect(userId: string): Promise<ConversationItem> {
+    const res = await api.post<ApiResponse<ConversationItem>>('/conversations/direct', {
+      userId,
+    });
     return res.data.data;
   },
 
@@ -111,11 +124,23 @@ export const chatService = {
     return res.data.data;
   },
 
+  async deleteOwnView(conversationId: string): Promise<void> {
+    await api.delete(`/chat/conversations/${conversationId}/view`);
+  },
+
+  async reportConversation(conversationId: string, reason: string, details?: string): Promise<void> {
+    await api.post(`/chat/conversations/${conversationId}/report`, { reason, details });
+  },
+
   async leaveGroup(conversationId: string, userId: string): Promise<void> {
     await api.delete(`/chat/group/${conversationId}/members/${userId}`);
   },
 
   async blockUser(blockedId: string): Promise<void> {
     await api.post('/chat/block', { blockedId });
+  },
+
+  async unblockUser(blockedId: string): Promise<void> {
+    await api.delete(`/chat/block/${blockedId}`);
   },
 };

@@ -14,6 +14,8 @@ export async function autoMigrate() {
     await prisma.$executeRawUnsafe(`ALTER TABLE "posts" ADD COLUMN IF NOT EXISTS "sportId" TEXT;`);
     await prisma.$executeRawUnsafe(`ALTER TABLE "posts" ADD COLUMN IF NOT EXISTS "eventId" TEXT;`);
     await prisma.$executeRawUnsafe(`ALTER TYPE "NotificationType" ADD VALUE IF NOT EXISTS 'POINTS_EARNED';`);
+    await prisma.$executeRawUnsafe(`ALTER TABLE "conversation_members" ADD COLUMN IF NOT EXISTS "hiddenAt" TIMESTAMP(3);`);
+    await prisma.$executeRawUnsafe(`ALTER TABLE "conversation_members" ADD COLUMN IF NOT EXISTS "clearedAt" TIMESTAMP(3);`);
     await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "points_transactions" (
         "id" TEXT PRIMARY KEY,

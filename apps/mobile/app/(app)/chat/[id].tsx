@@ -42,6 +42,12 @@ export default function ChatRoomScreen() {
   const wsRef = useRef<WebSocket | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const { data: conversation, refetch: refetchConv } = useQuery({
+    queryKey: ['chat-conversation', id],
+    queryFn: () => chatService.getConversation(id),
+    enabled: !!id,
+  });
+
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['chat-messages', id],
     queryFn: () => chatService.getMessages(id),
@@ -177,17 +183,62 @@ export default function ChatRoomScreen() {
     setExtraMessages((prev) => [...prev, ...older.messages]);
   };
 
+  const otherDirectMember =
+    conversation?.type === 'DIRECT'
+      ? conversation.members.find((m) => m.userId !== user?.id)?.user
+      : undefined;
+
+  const headerTitle =
+    conversation?.title || otherDirectMember?.name || 'Chat';
+
   const handleOptions = () => {
-    Alert.alert('Chat Options', undefined, [
+    const actions: Array<{ text: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void }> = [
       {
-        text: 'Toggle Mute',
+        text: conversation?.muted ? 'Unmute Notifications' : 'Mute Notifications',
         onPress: async () => {
           const res = await chatService.toggleMute(id);
+          queryClient.invalidateQueries({ queryKey: ['chat-conversation', id] });
+          queryClient.invalidateQueries({ queryKey: ['conversations'] });
           Alert.alert(res.muted ? 'Muted' : 'Unmuted');
         },
       },
       {
-        text: 'Leave Conversation',
+        text: 'Delete Chat (My View)',
+        style: 'destructive',
+        onPress: async () => {
+          await chatService.deleteOwnView(id);
+          queryClient.invalidateQueries({ queryKey: ['conversations'] });
+          router.back();
+        },
+      },
+      {
+        text: 'Report Conversation',
+        onPress: async () => {
+          await chatService.reportConversation(id, 'Inappropriate messages');
+          Alert.alert('Reported', 'Thank you. Our moderation team will review this conversation.');
+        },
+      },
+    ];
+
+    if (conversation?.type === 'DIRECT' && otherDirectMember) {
+      const blockedByMe = Boolean(conversation.isBlockedByMe);
+      actions.push({
+        text: blockedByMe ? `Unblock ${otherDirectMember.name}` : `Block ${otherDirectMember.name}`,
+        style: blockedByMe ? 'default' : 'destructive',
+        onPress: async () => {
+          if (blockedByMe) {
+            await chatService.unblockUser(otherDirectMember.id);
+            Alert.alert('Unblocked', `${otherDirectMember.name} can message you again.`);
+          } else {
+            await chatService.blockUser(otherDirectMember.id);
+            Alert.alert('Blocked', `You blocked ${otherDirectMember.name}.`);
+          }
+          refetchConv();
+        },
+      });
+    } else if (conversation?.type === 'GROUP') {
+      actions.push({
+        text: 'Leave Group',
         style: 'destructive',
         onPress: async () => {
           if (!user?.id) return;
@@ -195,9 +246,11 @@ export default function ChatRoomScreen() {
           queryClient.invalidateQueries({ queryKey: ['conversations'] });
           router.back();
         },
-      },
-      { text: 'Cancel', style: 'cancel' },
-    ]);
+      });
+    }
+
+    actions.push({ text: 'Cancel', style: 'cancel' });
+    Alert.alert('Chat Options', undefined, actions);
   };
 
   const messages = [...(data?.messages ?? []), ...extraMessages];
@@ -210,12 +263,27 @@ export default function ChatRoomScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}>
           <Ionicons name="arrow-back" size={22} color={theme.colors.text} />
         </TouchableOpacity>
-        <View style={{ alignItems: 'center' }}>
-          <Text style={styles.headerTitle}>Chat</Text>
-          <Text style={styles.connStatus}>
-            {wsConnected ? 'Live' : 'Polling fallback'}
+        <TouchableOpacity
+          style={{ alignItems: 'center', flex: 1, paddingHorizontal: 8 }}
+          disabled={!otherDirectMember}
+          onPress={() => {
+            if (otherDirectMember) {
+              router.push(`/(app)/user/${otherDirectMember.id}` as any);
+            }
+          }}
+        >
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            {headerTitle}
           </Text>
-        </View>
+          <Text style={styles.connStatus}>
+            {otherDirectMember?.isOnline
+              ? 'Online'
+              : wsConnected
+              ? 'Live'
+              : 'Polling'}
+            {conversation?.muted ? ' · Muted' : ''}
+          </Text>
+        </TouchableOpacity>
         <TouchableOpacity onPress={handleOptions} style={styles.iconBtn}>
           <Ionicons name="ellipsis-vertical" size={20} color={theme.colors.text} />
         </TouchableOpacity>
@@ -366,13 +434,13 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    minHeight: 44,
+    minHeight: 48,
     maxHeight: 120,
     backgroundColor: '#0D1B2A',
-    borderRadius: 22,
+    borderRadius: 24,
     paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'ios' ? 12 : 8,
-    paddingBottom: Platform.OS === 'ios' ? 12 : 8,
+    paddingTop: Platform.OS === 'ios' ? 12 : 10,
+    paddingBottom: Platform.OS === 'ios' ? 12 : 10,
     color: '#FFFFFF',
     fontSize: 15,
     borderWidth: 1,

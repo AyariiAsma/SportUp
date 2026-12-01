@@ -1,8 +1,9 @@
-import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView, Image, RefreshControl, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView, Image, RefreshControl, ActivityIndicator, Alert } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { userSearchService } from '../../../src/services/user.service';
+import { chatService } from '../../../src/services/chat.service';
 import { theme } from '../../../src/theme';
 import { Button } from '../../../src/components/common/Button';
 import { resolveMediaUrl } from '../../../src/services/post.service';
@@ -43,6 +44,17 @@ export default function UserProfileScreen() {
       queryClient.invalidateQueries({ queryKey: ['userProfile', id] });
       queryClient.invalidateQueries({ queryKey: ['profile', 'me'] });
       queryClient.invalidateQueries({ queryKey: ['following', currentUser?.id] });
+    },
+  });
+
+  const messageMutation = useMutation({
+    mutationFn: () => chatService.getOrCreateDirect(id!),
+    onSuccess: (conv) => {
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      router.push(`/(app)/chat/${conv.id}` as any);
+    },
+    onError: (err: any) => {
+      Alert.alert('Unavailable', err?.response?.data?.message || 'Cannot message this user');
     },
   });
 
@@ -127,7 +139,7 @@ export default function UserProfileScreen() {
           <Text style={styles.username}>@{profile.username}</Text>
           <Text style={styles.runningLevel}>{runningLevelLabel}</Text>
 
-          {/* ── Follow / Edit Action Button ── */}
+          {/* ── Follow / Message / Edit Action Buttons ── */}
           {isOwnProfile ? (
             <Button
               title="Edit Profile"
@@ -136,13 +148,22 @@ export default function UserProfileScreen() {
               style={styles.followBtn}
             />
           ) : (
-            <Button
-              title={profile.isFollowing ? '✓ Following' : '+ Follow'}
-              variant={profile.isFollowing ? 'outline' : 'primary'}
-              onPress={handleToggleFollow}
-              isLoading={isFollowLoading}
-              style={styles.followBtn}
-            />
+            <View style={{ flexDirection: 'row', gap: 10, width: '100%', marginBottom: theme.spacing.md }}>
+              <Button
+                title={profile.isFollowing ? '✓ Following' : '+ Follow'}
+                variant={profile.isFollowing ? 'outline' : 'primary'}
+                onPress={handleToggleFollow}
+                isLoading={isFollowLoading}
+                style={{ flex: 1 }}
+              />
+              <Button
+                title="💬 Message"
+                variant="secondary"
+                onPress={() => messageMutation.mutate()}
+                isLoading={messageMutation.isPending}
+                style={{ flex: 1 }}
+              />
+            </View>
           )}
 
           {/* ── Rank score ── */}

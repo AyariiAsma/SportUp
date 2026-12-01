@@ -25,6 +25,9 @@ function getNotificationIcon(type: string): { icon: IoniconName; color: string }
       return { icon: 'sparkles-outline', color: theme.colors.tertiary };
     case 'RANK_UP':
       return { icon: 'trophy-outline', color: '#FBBF24' };
+    case 'PARTNER_ACCEPTED':
+    case 'NEW_MESSAGE':
+      return { icon: 'chatbubbles-outline', color: theme.colors.primary };
     case 'POST_LIKE':
       return { icon: 'heart-outline', color: '#E74C3C' };
     case 'POST_COMMENT':
@@ -108,9 +111,15 @@ export default function NotificationCenterScreen() {
             markReadMutation.mutate(item.id);
           }
           const meta = item.metadata || item.data || {};
+          const conversationId = meta.conversationId;
           const activityId = meta.activityId || meta.runSessionId;
+          const partnerRequestId = meta.partnerRequestId;
           const eventId = meta.eventId;
-          if (activityId) {
+          if (conversationId) {
+            router.push(`/(app)/chat/${conversationId}` as any);
+          } else if (partnerRequestId) {
+            router.push(`/(app)/partners/${partnerRequestId}` as any);
+          } else if (activityId) {
             router.push(`/(app)/run/${activityId}` as any);
           } else if (meta.screen === 'points' || item.type === 'POINTS_EARNED' || item.type === 'RANK_UP') {
             router.push('/(app)/points' as any);

@@ -10,6 +10,8 @@ import { theme } from '../../../src/theme';
 import { Button } from '../../../src/components/common/Button';
 import { resolveMediaUrl } from '../../../src/services/post.service';
 import { pointsService } from '../../../src/services/points.service';
+import { chatService } from '../../../src/services/chat.service';
+import { Alert } from 'react-native';
 import { useState } from 'react';
 import type { UserProfile } from '@sportup/shared';
 import type { ApiResponse } from '@sportup/shared';
@@ -395,6 +397,34 @@ export default function ProfileScreen() {
                       <Text style={styles.userName}>{item.name}</Text>
                       <Text style={styles.userHandle}>@{item.username}</Text>
                     </View>
+                    {item.id !== user?.id && (
+                      <TouchableOpacity
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: 9999,
+                          backgroundColor: 'rgba(255,107,53,0.14)',
+                          marginRight: 8,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4,
+                        }}
+                        onPress={async () => {
+                          try {
+                            const conv = await chatService.getOrCreateDirect(item.id);
+                            setModalType(null);
+                            router.push(`/(app)/chat/${conv.id}` as any);
+                          } catch (err: any) {
+                            Alert.alert('Error', err?.response?.data?.message || 'Cannot start chat');
+                          }
+                        }}
+                      >
+                        <Ionicons name="chatbubble-outline" size={14} color={theme.colors.primary} />
+                        <Text style={{ color: theme.colors.primary, fontSize: 12, fontWeight: '700' }}>
+                          Message
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                     <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
                   </TouchableOpacity>
                 )}

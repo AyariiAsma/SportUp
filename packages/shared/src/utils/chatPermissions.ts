@@ -12,6 +12,10 @@ export function canManageGroupMembers(
   return conversationType === 'GROUP' && actorRole === 'ADMIN';
 }
 
+export function canLeaveConversation(conversationType: ChatType): boolean {
+  return conversationType === 'GROUP';
+}
+
 export function canAccessConversation(isMember: boolean): boolean {
   return isMember;
 }

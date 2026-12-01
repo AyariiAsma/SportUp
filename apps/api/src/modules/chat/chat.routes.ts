@@ -3,10 +3,12 @@ import { prisma } from '../../prisma/client';
 import {
   blockUserSchema,
   buildDirectChatKey,
+  canLeaveConversation,
   canManageGroupMembers,
   createDirectChatSchema,
   createGroupChatSchema,
   messageHistoryQuerySchema,
+  reportConversationSchema,
   sendMessageSchema,
   updateGroupMembersSchema,
 } from '@sportup/shared';
@@ -45,6 +47,15 @@ export function broadcastToUsers(userIds: string[], event: Record<string, unknow
     }
   }
 }
+
+const MEMBER_USER_SELECT = {
+  id: true,
+  name: true,
+  username: true,
+  avatar: true,
+  isOnline: true,
+  lastSeenAt: true,
+} as const;
 
 export async function chatRoutes(app: FastifyInstance) {
   // ─── WebSocket Gateway (/api/v1/chat/ws?token=...) ─────
@@ -118,20 +129,19 @@ export async function chatRoutes(app: FastifyInstance) {
     });
   });
 
-  // ─── List Conversations ────────────────────────────────
-  app.get('/conversations', { preHandler: [app.authenticate] }, async (request, reply) => {
+  // ─── List Conversations (with optional search ?q=) ─────
+  const listConversationsHandler = async (request: any, reply: any) => {
     const { id: userId } = request.user as { id: string };
+    const { q } = request.query as { q?: string };
 
     const memberships = await prisma.conversationMember.findMany({
-      where: { userId },
+      where: { userId, hiddenAt: null },
       include: {
         conversation: {
           include: {
             members: {
               include: {
-                user: {
-                  select: { id: true, name: true, username: true, avatar: true, isOnline: true },
-                },
+                user: { select: MEMBER_USER_SELECT },
               },
             },
             messages: {
@@ -149,35 +159,118 @@ export async function chatRoutes(app: FastifyInstance) {
 
     const data = await Promise.all(
       memberships.map(async (m) => {
+        const effectiveReadCutoff =
+          m.clearedAt && m.clearedAt > m.lastReadAt ? m.clearedAt : m.lastReadAt;
+
         const unreadCount = await prisma.message.count({
           where: {
             conversationId: m.conversationId,
             senderId: { not: userId },
-            createdAt: { gt: m.lastReadAt },
+            createdAt: { gt: effectiveReadCutoff },
           },
         });
+
+        const latestMsg = m.conversation.messages[0] ?? null;
+        const visibleLastMessage =
+          latestMsg && (!m.clearedAt || latestMsg.createdAt > m.clearedAt) ? latestMsg : null;
+
         return {
           ...m.conversation,
           myRole: m.role,
           muted: m.muted,
           lastReadAt: m.lastReadAt,
           unreadCount,
-          lastMessage: m.conversation.messages[0] ?? null,
+          lastMessage: visibleLastMessage,
           messages: undefined,
         };
       })
     );
 
-    return reply.send({ success: true, data });
-  });
+    const search = q?.trim().toLowerCase();
+    const filtered = search
+      ? data.filter((conv) => {
+          if (conv.title?.toLowerCase().includes(search)) return true;
+          if (conv.lastMessage?.text?.toLowerCase().includes(search)) return true;
+          return conv.members.some(
+            (mem) =>
+              mem.userId !== userId &&
+              (mem.user.name.toLowerCase().includes(search) ||
+                mem.user.username.toLowerCase().includes(search))
+          );
+        })
+      : data;
 
-  // ─── Get or Create Direct Chat (Deduplicated) ──────────
-  app.post('/direct', { preHandler: [app.authenticate] }, async (request, reply) => {
+    return reply.send({ success: true, data: filtered });
+  };
+
+  app.get('/conversations', { preHandler: [app.authenticate] }, listConversationsHandler);
+
+  // ─── Get Single Conversation Details ───────────────────
+  const getConversationHandler = async (request: any, reply: any) => {
+    const { id } = request.params as { id: string };
     const { id: userId } = request.user as { id: string };
-    const { targetUserId } = createDirectChatSchema.parse(request.body);
+
+    const membership = await prisma.conversationMember.findUnique({
+      where: { conversationId_userId: { conversationId: id, userId } },
+    });
+    if (!membership) {
+      return reply.status(403).send({ success: false, message: 'Forbidden' });
+    }
+
+    const conversation = await prisma.conversation.findUnique({
+      where: { id },
+      include: {
+        members: {
+          include: {
+            user: { select: MEMBER_USER_SELECT },
+          },
+        },
+      },
+    });
+    if (!conversation) {
+      return reply.status(404).send({ success: false, message: 'Conversation not found' });
+    }
+
+    let isBlockedByMe = false;
+    if (conversation.type === 'DIRECT') {
+      const other = conversation.members.find((m) => m.userId !== userId);
+      if (other) {
+        const block = await prisma.userBlock.findUnique({
+          where: { blockerId_blockedId: { blockerId: userId, blockedId: other.userId } },
+        });
+        isBlockedByMe = Boolean(block);
+      }
+    }
+
+    return reply.send({
+      success: true,
+      data: {
+        ...conversation,
+        myRole: membership.role,
+        muted: membership.muted,
+        isBlockedByMe,
+      },
+    });
+  };
+
+  app.get('/conversations/:id', { preHandler: [app.authenticate] }, getConversationHandler);
+
+  // ─── Get or Create Direct Chat (Deduplicated, 2-member strict) ──
+  const getOrCreateDirectHandler = async (request: any, reply: any) => {
+    const { id: userId } = request.user as { id: string };
+    const parsed = createDirectChatSchema.parse(request.body);
+    const targetUserId = (parsed.userId || parsed.targetUserId)!;
 
     if (targetUserId === userId) {
-      return reply.status(400).send({ success: false, message: 'Cannot chat with yourself' });
+      return reply.status(400).send({ success: false, message: 'Cannot message yourself' });
+    }
+
+    const targetUser = await prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true, isActive: true },
+    });
+    if (!targetUser || !targetUser.isActive) {
+      return reply.status(404).send({ success: false, message: 'User not found' });
     }
 
     const blocked = await prisma.userBlock.findFirst({
@@ -197,39 +290,61 @@ export async function chatRoutes(app: FastifyInstance) {
       where: { directKey },
       include: {
         members: {
-          include: {
-            user: { select: { id: true, name: true, username: true, avatar: true, isOnline: true } },
-          },
+          include: { user: { select: MEMBER_USER_SELECT } },
         },
       },
     });
 
     if (existing) {
+      // Unhide for caller if previously deleted from view
+      await prisma.conversationMember.updateMany({
+        where: { conversationId: existing.id, userId, hiddenAt: { not: null } },
+        data: { hiddenAt: null },
+      });
       return reply.send({ success: true, data: existing });
     }
 
-    const created = await prisma.conversation.create({
-      data: {
-        type: 'DIRECT',
-        directKey,
-        members: {
-          create: [
-            { userId, role: 'MEMBER' },
-            { userId: targetUserId, role: 'MEMBER' },
-          ],
-        },
-      },
-      include: {
-        members: {
-          include: {
-            user: { select: { id: true, name: true, username: true, avatar: true, isOnline: true } },
+    try {
+      const created = await prisma.conversation.create({
+        data: {
+          type: 'DIRECT',
+          directKey,
+          members: {
+            create: [
+              { userId, role: 'MEMBER' },
+              { userId: targetUserId, role: 'MEMBER' },
+            ],
           },
         },
-      },
-    });
+        include: {
+          members: {
+            include: { user: { select: MEMBER_USER_SELECT } },
+          },
+        },
+      });
 
-    return reply.status(201).send({ success: true, data: created });
-  });
+      return reply.status(201).send({ success: true, data: created });
+    } catch (err: any) {
+      // Handle concurrent unique constraint race condition idempotently
+      if (err?.code === 'P2002') {
+        const raceExisting = await prisma.conversation.findUnique({
+          where: { directKey },
+          include: {
+            members: {
+              include: { user: { select: MEMBER_USER_SELECT } },
+            },
+          },
+        });
+        if (raceExisting) {
+          return reply.send({ success: true, data: raceExisting });
+        }
+      }
+      throw err;
+    }
+  };
+
+  app.post('/direct', { preHandler: [app.authenticate] }, getOrCreateDirectHandler);
+  app.post('/conversations/direct', { preHandler: [app.authenticate] }, getOrCreateDirectHandler);
 
   // ─── Create Group Chat ─────────────────────────────────
   app.post('/group', { preHandler: [app.authenticate] }, async (request, reply) => {
@@ -237,6 +352,10 @@ export async function chatRoutes(app: FastifyInstance) {
     const body = createGroupChatSchema.parse(request.body);
 
     const uniqueMembers = Array.from(new Set(body.memberIds.filter((id) => id !== userId)));
+    if (uniqueMembers.length === 0) {
+      return reply.status(400).send({ success: false, message: 'Select at least 1 other member' });
+    }
+
     const created = await prisma.conversation.create({
       data: {
         type: 'GROUP',
@@ -251,9 +370,7 @@ export async function chatRoutes(app: FastifyInstance) {
       },
       include: {
         members: {
-          include: {
-            user: { select: { id: true, name: true, username: true, avatar: true, isOnline: true } },
-          },
+          include: { user: { select: MEMBER_USER_SELECT } },
         },
       },
     });
@@ -261,7 +378,7 @@ export async function chatRoutes(app: FastifyInstance) {
     return reply.status(201).send({ success: true, data: created });
   });
 
-  // ─── Add Group Members (Admin Only) ────────────────────
+  // ─── Add Group Members (Admin Only, forbidden on DIRECT) ─
   app.post('/group/:id/members', { preHandler: [app.authenticate] }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const { id: userId } = request.user as { id: string };
@@ -269,6 +386,13 @@ export async function chatRoutes(app: FastifyInstance) {
 
     const conv = await prisma.conversation.findUnique({ where: { id } });
     if (!conv) return reply.status(404).send({ success: false, message: 'Conversation not found' });
+
+    if (conv.type === 'DIRECT') {
+      return reply.status(400).send({
+        success: false,
+        message: 'Cannot add members to a direct conversation',
+      });
+    }
 
     const actor = await prisma.conversationMember.findUnique({
       where: { conversationId_userId: { conversationId: id, userId } },
@@ -285,13 +409,20 @@ export async function chatRoutes(app: FastifyInstance) {
     return reply.send({ success: true });
   });
 
-  // ─── Remove Member (Admin Only) or Leave Group ─────────
+  // ─── Remove Member (Admin Only) or Leave Group (forbidden on DIRECT) ──
   app.delete('/group/:id/members/:targetId', { preHandler: [app.authenticate] }, async (request, reply) => {
     const { id, targetId } = request.params as { id: string; targetId: string };
     const { id: userId } = request.user as { id: string };
 
     const conv = await prisma.conversation.findUnique({ where: { id } });
     if (!conv) return reply.status(404).send({ success: false, message: 'Not found' });
+
+    if (!canLeaveConversation(conv.type as any)) {
+      return reply.status(400).send({
+        success: false,
+        message: 'Cannot remove members from a direct or event conversation; delete your own view instead',
+      });
+    }
 
     if (targetId !== userId) {
       const actor = await prisma.conversationMember.findUnique({
@@ -317,7 +448,7 @@ export async function chatRoutes(app: FastifyInstance) {
     const member = await prisma.conversationMember.findUnique({
       where: { conversationId_userId: { conversationId: id, userId } },
     });
-    if (!member) return reply.status(404).send({ success: false, message: 'Not a member' });
+    if (!member) return reply.status(403).send({ success: false, message: 'Forbidden' });
 
     const updated = await prisma.conversationMember.update({
       where: { id: member.id },
@@ -325,6 +456,60 @@ export async function chatRoutes(app: FastifyInstance) {
     });
 
     return reply.send({ success: true, data: { muted: updated.muted } });
+  });
+
+  // ─── Delete Own View (Hides & clears messages for caller only) ──
+  const deleteOwnViewHandler = async (request: any, reply: any) => {
+    const { id } = request.params as { id: string };
+    const { id: userId } = request.user as { id: string };
+
+    const member = await prisma.conversationMember.findUnique({
+      where: { conversationId_userId: { conversationId: id, userId } },
+    });
+    if (!member) return reply.status(403).send({ success: false, message: 'Forbidden' });
+
+    const now = new Date();
+    await prisma.conversationMember.update({
+      where: { id: member.id },
+      data: {
+        hiddenAt: now,
+        clearedAt: now,
+        lastReadAt: now,
+      },
+    });
+
+    return reply.send({ success: true, message: 'Conversation removed from your view' });
+  };
+
+  app.delete('/conversations/:id/view', { preHandler: [app.authenticate] }, deleteOwnViewHandler);
+  app.delete('/conversations/:id', { preHandler: [app.authenticate] }, deleteOwnViewHandler);
+
+  // ─── Report Conversation ───────────────────────────────
+  app.post('/conversations/:id/report', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { id: userId } = request.user as { id: string };
+    const body = reportConversationSchema.parse(request.body ?? {});
+
+    const member = await prisma.conversationMember.findUnique({
+      where: { conversationId_userId: { conversationId: id, userId } },
+      include: { conversation: { include: { members: true } } },
+    });
+    if (!member) return reply.status(403).send({ success: false, message: 'Forbidden' });
+
+    const other = member.conversation.members.find((m) => m.userId !== userId);
+    const fullReason = body.details
+      ? `[Chat ${id}] ${body.reason}: ${body.details}`
+      : `[Chat ${id}] ${body.reason}`;
+    const report = await prisma.report.create({
+      data: {
+        reporterId: userId,
+        targetType: 'USER',
+        targetId: other?.userId || id,
+        reason: fullReason,
+      },
+    });
+
+    return reply.status(201).send({ success: true, data: report });
   });
 
   // ─── Mark Conversation Read ────────────────────────────
@@ -367,7 +552,10 @@ export async function chatRoutes(app: FastifyInstance) {
     if (!member) return reply.status(403).send({ success: false, message: 'Forbidden' });
 
     const messages = await prisma.message.findMany({
-      where: { conversationId: id },
+      where: {
+        conversationId: id,
+        ...(member.clearedAt ? { createdAt: { gt: member.clearedAt } } : {}),
+      },
       take: limit + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       orderBy: { createdAt: 'desc' },
@@ -387,7 +575,6 @@ export async function chatRoutes(app: FastifyInstance) {
     const pageItems = hasMore ? messages.slice(0, limit) : messages;
     const nextCursor = hasMore ? pageItems[pageItems.length - 1]?.id ?? null : null;
 
-    // Also include members' lastReadAt for read receipts
     const members = await prisma.conversationMember.findMany({
       where: { conversationId: id },
       select: { userId: true, lastReadAt: true },
@@ -433,8 +620,14 @@ export async function chatRoutes(app: FastifyInstance) {
         },
       });
 
-      // Check UserBlock for direct chats
+      // Enforce DIRECT chat 2-member invariant & block checks
       if (membership.conversation.type === 'DIRECT') {
+        if (allMembers.length !== 2) {
+          return reply.status(400).send({
+            success: false,
+            message: 'Invalid direct conversation membership',
+          });
+        }
         const other = allMembers.find((m) => m.userId !== userId);
         if (other) {
           const blocked = await prisma.userBlock.findFirst({
@@ -451,6 +644,7 @@ export async function chatRoutes(app: FastifyInstance) {
         }
       }
 
+      const now = new Date();
       const [message] = await prisma.$transaction([
         prisma.message.create({
           data: {
@@ -475,11 +669,16 @@ export async function chatRoutes(app: FastifyInstance) {
         }),
         prisma.conversation.update({
           where: { id },
-          data: { updatedAt: new Date() },
+          data: { updatedAt: now },
+        }),
+        // Unhide conversation for all members when a new message arrives
+        prisma.conversationMember.updateMany({
+          where: { conversationId: id, hiddenAt: { not: null } },
+          data: { hiddenAt: null },
         }),
         prisma.conversationMember.update({
           where: { id: membership.id },
-          data: { lastReadAt: new Date() },
+          data: { lastReadAt: now, hiddenAt: null },
         }),
       ]);
 
@@ -540,4 +739,12 @@ export async function chatRoutes(app: FastifyInstance) {
 
     return reply.send({ success: true });
   });
+}
+
+/**
+ * Alias plugin exposing /api/v1/conversations/* (e.g. POST /api/v1/conversations/direct)
+ * delegating directly to the same chat handlers without breaking /api/v1/chat/*.
+ */
+export async function conversationsAliasRoutes(app: FastifyInstance) {
+  await app.register(chatRoutes);
 }

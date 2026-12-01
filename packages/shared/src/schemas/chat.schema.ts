@@ -1,8 +1,11 @@
 import { z } from 'zod';
 
-export const createDirectChatSchema = z.object({
-  targetUserId: z.string().min(1),
-});
+export const createDirectChatSchema = z
+  .object({
+    userId: z.string().min(1).optional(),
+    targetUserId: z.string().min(1).optional(),
+  })
+  .refine((d) => !!(d.userId || d.targetUserId), 'userId is required');
 
 export const createGroupChatSchema = z.object({
   title: z.string().min(2, 'Group name must be at least 2 characters').max(100),
@@ -36,7 +39,13 @@ export const blockUserSchema = z.object({
   blockedId: z.string().min(1),
 });
 
+export const reportConversationSchema = z.object({
+  reason: z.string().min(2).max(200).default('Inappropriate behavior'),
+  details: z.string().max(1000).optional(),
+});
+
 export type CreateDirectChatInput = z.infer<typeof createDirectChatSchema>;
 export type CreateGroupChatInput = z.infer<typeof createGroupChatSchema>;
 export type SendMessageInput = z.infer<typeof sendMessageSchema>;
 export type MessageHistoryQueryInput = z.infer<typeof messageHistoryQuerySchema>;
+export type ReportConversationInput = z.infer<typeof reportConversationSchema>;

@@ -1069,6 +1069,8 @@ model ConversationMember {
   role           ConversationRole @default(MEMBER)
   lastReadAt     DateTime         @default(now())
   muted          Boolean          @default(false)
+  hiddenAt       DateTime?
+  clearedAt      DateTime?
   joinedAt       DateTime         @default(now())
 
   @@unique([conversationId, userId])
