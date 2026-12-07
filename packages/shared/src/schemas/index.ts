@@ -198,7 +198,7 @@ export const createCommentSchema = z.object({
 // ─── Report Schemas ──────────────────────────────────────
 
 export const createReportSchema = z.object({
-  targetType: z.enum(['POST', 'REEL', 'USER', 'EVENT']),
+  targetType: z.enum(['POST', 'REEL', 'USER', 'EVENT', 'COMMENT', 'MESSAGE']),
   targetId: z.string().min(1),
   reason: z.string().min(10, 'Please provide more detail').max(1000),
 });
@@ -231,5 +231,6 @@ export * from './eventExt.schema';
 export * from './partner.schema';
 export * from './notification.schema';
 export * from './chat.schema';
+export * from './admin.schema';
 
 export { RunningLevel };

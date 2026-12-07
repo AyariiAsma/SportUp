@@ -1,5 +1,10 @@
 // ─── Enums ───────────────────────────────────────────────
 
+export enum UserRole {
+  USER = 'USER',
+  SUPER_ADMIN = 'SUPER_ADMIN',
+}
+
 export enum EventStatus {
   DRAFT = 'DRAFT',
   PUBLISHED = 'PUBLISHED',
@@ -89,6 +94,8 @@ export enum ReportTarget {
   REEL = 'REEL',
   USER = 'USER',
   EVENT = 'EVENT',
+  COMMENT = 'COMMENT',
+  MESSAGE = 'MESSAGE',
 }
 
 export enum ReportStatus {

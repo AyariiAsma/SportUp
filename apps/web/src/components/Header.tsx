@@ -9,7 +9,8 @@ import {
   Bell, 
   Flame,
   PlusCircle,
-  Play
+  Play,
+  Shield
 } from 'lucide-react';
 import { UserProfile, AppNotification } from '../types';
 
@@ -119,6 +120,18 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <History className="w-4 h-4" />
               <span>My Runs</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('admin')}
+              className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-sm font-semibold transition-all ${
+                activeTab === 'admin'
+                  ? 'bg-[#FF6B35] text-white shadow-md shadow-orange-500/20'
+                  : 'text-gray-300 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              <Shield className="w-4 h-4" />
+              <span>Admin</span>
             </button>
           </nav>
 
@@ -242,6 +255,16 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <History className="w-5 h-5 mb-0.5" />
           <span>History</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('admin')}
+          className={`flex flex-col items-center text-[10px] font-semibold ${
+            activeTab === 'admin' ? 'text-[#FF6B35]' : 'text-gray-400'
+          }`}
+        >
+          <Shield className="w-5 h-5 mb-0.5" />
+          <span>Admin</span>
         </button>
       </div>
     </header>

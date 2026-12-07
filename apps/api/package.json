@@ -10,7 +10,8 @@
     "db:migrate": "prisma migrate dev",
     "db:seed": "tsx prisma/seed.ts",
     "db:studio": "prisma studio",
-    "db:generate": "prisma generate"
+    "db:generate": "prisma generate",
+    "make-admin": "tsx src/scripts/makeAdmin.ts"
   },
   "dependencies": {
     "@fastify/cors": "^9.0.0",

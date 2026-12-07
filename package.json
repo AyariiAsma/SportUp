@@ -18,10 +18,11 @@
     "start": "npm run start --workspace=apps/api",
     "shared:build": "npm run build --workspace=packages/shared",
     "typecheck": "npm run shared:build && npm run typecheck --workspace=apps/api && npm run typecheck --workspace=apps/mobile",
-    "test": "npm run shared:build && tsx --test packages/shared/src/utils/activityMath.test.ts && tsx --test packages/shared/src/utils/segmentMatching.test.ts && tsx --test packages/shared/src/__tests__/phase6.test.ts && tsx --test apps/api/src/modules/auth/forgotPassword.routes.test.ts && tsx --test apps/api/src/modules/auth/googleAuth.routes.test.ts && tsx --test apps/api/src/modules/posts/post.routes.test.ts && tsx --test apps/api/src/modules/runs/run.routes.test.ts && tsx --test apps/api/src/modules/analytics/analytics.routes.test.ts && tsx --test apps/api/src/modules/clubs/club.routes.test.ts",
+    "test": "npm run shared:build && tsx --test packages/shared/src/utils/activityMath.test.ts && tsx --test packages/shared/src/utils/segmentMatching.test.ts && tsx --test packages/shared/src/__tests__/phase6.test.ts && tsx --test apps/api/src/modules/auth/forgotPassword.routes.test.ts && tsx --test apps/api/src/modules/auth/googleAuth.routes.test.ts && tsx --test apps/api/src/modules/admin/admin.routes.test.ts && tsx --test apps/api/src/modules/posts/post.routes.test.ts && tsx --test apps/api/src/modules/runs/run.routes.test.ts && tsx --test apps/api/src/modules/analytics/analytics.routes.test.ts && tsx --test apps/api/src/modules/clubs/club.routes.test.ts",
     "db:migrate": "npm run db:migrate --workspace=apps/api",
     "db:seed": "npm run db:seed --workspace=apps/api",
     "db:studio": "npm run db:studio --workspace=apps/api",
+    "make-admin": "tsx apps/api/src/scripts/makeAdmin.ts",
     "build:android": "cd apps/mobile && npx eas-cli build --platform android --profile preview",
     "build:android:prod": "cd apps/mobile && npx eas-cli build --platform android --profile production"
   },

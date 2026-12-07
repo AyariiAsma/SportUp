@@ -11,6 +11,7 @@ import {
   resetPasswordSchema,
 } from '@sportup/shared';
 import { resolveMailLocale, sendPasswordResetEmail } from '../../lib/mailer';
+import { isBootstrapAdminEmail } from '../../lib/adminBootstrap';
 import {
   verifyGoogleIdToken,
   GoogleAuthConfigError,
@@ -23,6 +24,7 @@ const USER_AUTH_SELECT = {
   email: true,
   name: true,
   username: true,
+  role: true,
   avatar: true,
   bio: true,
   city: true,
@@ -237,12 +239,14 @@ export async function authRoutes(app: FastifyInstance) {
         name: body.name,
         username: body.username,
         passwordHash,
+        role: isBootstrapAdminEmail(normalizedEmail) ? 'SUPER_ADMIN' : 'USER',
       },
       select: {
         id: true,
         email: true,
         name: true,
         username: true,
+        role: true,
         avatar: true,
         bio: true,
         city: true,
@@ -303,6 +307,7 @@ export async function authRoutes(app: FastifyInstance) {
         email: true,
         name: true,
         username: true,
+        role: true,
         avatar: true,
         bio: true,
         city: true,
@@ -401,6 +406,14 @@ export async function authRoutes(app: FastifyInstance) {
       return reply.status(401).send({
         success: false,
         message: 'Invalid or expired refresh token',
+      });
+    }
+
+    if (!storedToken.user.isActive) {
+      await prisma.refreshToken.deleteMany({ where: { userId: storedToken.user.id } });
+      return reply.status(403).send({
+        success: false,
+        message: 'Account has been deactivated',
       });
     }
 
@@ -725,6 +738,7 @@ export async function authRoutes(app: FastifyInstance) {
               avatar: googleProfile.picture || null,
               googleId: googleProfile.sub,
               passwordHash: null,
+              role: isBootstrapAdminEmail(googleProfile.email) ? 'SUPER_ADMIN' : 'USER',
               isVerified: true,
               isOnline: true,
               lastSeenAt: new Date(),

@@ -20,6 +20,8 @@ async function buildUserProfile(userId: string, currentUserId?: string | null) {
       country: true,
       lat: true,
       lng: true,
+      role: true,
+      isActive: true,
       runningLevel: true,
       rankScore: true,
       totalDistanceKm: true,

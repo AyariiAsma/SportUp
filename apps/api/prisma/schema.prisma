@@ -45,12 +45,18 @@ model UserPreferredSport {
 
 // ─── USERS ───────────────────────────────────────────────
 
+enum UserRole {
+  USER
+  SUPER_ADMIN
+}
+
 model User {
   id              String   @id @default(cuid())
   email           String   @unique
   passwordHash    String?
   name            String
   username        String   @unique
+  role            UserRole @default(USER)
   avatar          String?
   bio             String?
   city            String?
@@ -88,6 +94,7 @@ model User {
   refreshTokens   RefreshToken[]
   passwordResetTokens PasswordResetToken[]
   oauthAccounts   OAuthAccount[]
+  auditLogs       AuditLog[] @relation("AdminAuditLogs")
   comments        Comment[]
   likes           Like[]
   receivedInvitations EventInvitation[] @relation("Invitee")
@@ -619,6 +626,8 @@ enum ReportTarget {
   REEL
   USER
   EVENT
+  COMMENT
+  MESSAGE
 }
 
 enum ReportStatus {
@@ -1174,6 +1183,25 @@ model PointsTransaction {
   @@index([activityId])
   @@index([userId, createdAt])
   @@map("points_transactions")
+}
+
+// ─── ADMIN AUDIT LOGS ────────────────────────────────────
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  adminId    String
+  admin      User     @relation("AdminAuditLogs", fields: [adminId], references: [id], onDelete: Cascade)
+  action     String
+  targetType String
+  targetId   String
+  before     Json?
+  after      Json?
+  createdAt  DateTime @default(now())
+
+  @@index([adminId, createdAt])
+  @@index([targetType, targetId])
+  @@index([createdAt])
+  @@map("audit_logs")
 }
 
 

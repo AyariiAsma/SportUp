@@ -25,6 +25,7 @@ import { eventExtRoutes } from './modules/events/eventExt.routes';
 import { partnerRoutes } from './modules/partners/partner.routes';
 import { chatRoutes } from './modules/chat/chat.routes';
 import { pointsRoutes } from './modules/points/points.routes';
+import { adminRoutes } from './modules/admin/admin.routes';
 import { autoMigrate } from './prisma/autoMigrate';
 import { getMailDiagnosticStatus } from './lib/mailer';
 
@@ -179,6 +180,7 @@ export async function buildServer() {
   await app.register(chatRoutes, { prefix: '/api/v1' });
   await app.register(pointsRoutes, { prefix: '/api/v1/points' });
   await app.register(pointsRoutes, { prefix: '/api/v1' });
+  await app.register(adminRoutes, { prefix: '/api/v1/admin' });
 
   return app;
 }

@@ -1,4 +1,5 @@
 import {
+  UserRole,
   EventStatus,
   Difficulty,
   RunningLevel,
@@ -44,6 +45,8 @@ export interface User {
   preferredSports: string[];
   totalDistanceKm: number;
   isVerified: boolean;
+  role?: UserRole;
+  isActive?: boolean;
   isOnline?: boolean;
   lastSeenAt?: string | null;
   createdAt: string;

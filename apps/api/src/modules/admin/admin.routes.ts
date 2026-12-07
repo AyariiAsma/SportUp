@@ -1,0 +1,1224 @@
+import crypto from 'crypto';
+import { FastifyInstance } from 'fastify';
+import { ClubRole, Prisma, UserRole } from '@prisma/client';
+import {
+  adminAssignClubAdminSchema,
+  adminAuditLogQuerySchema,
+  adminClubQuerySchema,
+  adminCreateClubSchema,
+  adminCreateSportSchema,
+  adminForcePasswordResetSchema,
+  adminRecalculatePointsSchema,
+  adminReportQuerySchema,
+  adminReviewReportSchema,
+  adminSuspendUserSchema,
+  adminUpdateClubSchema,
+  adminUpdateSportSchema,
+  adminUpdateUserRoleSchema,
+  adminUserListQuerySchema,
+  adminVoidPointsSchema,
+  calculateActivityPoints,
+  normalizeSportScoringId,
+} from '@sportup/shared';
+import { prisma } from '../../prisma/client';
+import { requireAdmin, writeAuditLog } from '../../lib/requireAdmin';
+import { getMailDiagnosticStatus, sendPasswordResetEmail } from '../../lib/mailer';
+
+const ADMIN_RATE_LIMIT = {
+  max: 120,
+  timeWindow: '1 minute',
+};
+
+function hashResetCode(userId: string, code: string): string {
+  const secret = process.env.JWT_SECRET || 'dev-secret-change-me';
+  return crypto.createHmac('sha256', secret).update(`${userId}:${code}`).digest('hex');
+}
+
+export async function adminRoutes(app: FastifyInstance) {
+  // Enforce active DB-checked SUPER_ADMIN role & rate limit across all /admin/* endpoints
+  app.addHook('preHandler', requireAdmin);
+  app.addHook('onRoute', (routeOptions) => {
+    routeOptions.config = {
+      ...(routeOptions.config || {}),
+      rateLimit: ADMIN_RATE_LIMIT,
+    };
+  });
+
+  // ─── Diagnostics & Dashboard Stats ───────────────────────
+
+  app.get('/diagnostics/mail', async (_request, reply) => {
+    return reply.send({
+      success: true,
+      data: getMailDiagnosticStatus(),
+    });
+  });
+
+  app.get('/stats', async (_request, reply) => {
+    const [
+      usersCount,
+      activeUsersCount,
+      suspendedUsersCount,
+      activitiesCount,
+      eventsCount,
+      clubsCount,
+      pendingReportsCount,
+      postsCount,
+    ] = await Promise.all([
+      prisma.user.count(),
+      prisma.user.count({ where: { isActive: true } }),
+      prisma.user.count({ where: { isActive: false } }),
+      prisma.runSession.count(),
+      prisma.event.count(),
+      prisma.club.count(),
+      prisma.report.count({ where: { status: 'PENDING' } }),
+      prisma.post.count(),
+    ]);
+
+    return reply.send({
+      success: true,
+      data: {
+        usersCount,
+        activeUsersCount,
+        suspendedUsersCount,
+        activitiesCount,
+        eventsCount,
+        clubsCount,
+        pendingReportsCount,
+        postsCount,
+      },
+    });
+  });
+
+  // ─── Users Management ────────────────────────────────────
+
+  app.get('/users', async (request, reply) => {
+    const query = adminUserListQuerySchema.parse(request.query);
+    const skip = (query.page - 1) * query.limit;
+
+    const where: Prisma.UserWhereInput = {};
+    if (query.role) where.role = query.role as UserRole;
+    if (query.isActive !== undefined) where.isActive = query.isActive;
+    if (query.search) {
+      where.OR = [
+        { name: { contains: query.search, mode: 'insensitive' } },
+        { username: { contains: query.search, mode: 'insensitive' } },
+        { email: { contains: query.search, mode: 'insensitive' } },
+      ];
+    }
+
+    const [total, users] = await Promise.all([
+      prisma.user.count({ where }),
+      prisma.user.findMany({
+        where,
+        skip,
+        take: query.limit,
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          username: true,
+          role: true,
+          isActive: true,
+          isVerified: true,
+          rankScore: true,
+          totalDistanceKm: true,
+          city: true,
+          createdAt: true,
+          lastSeenAt: true,
+        },
+      }),
+    ]);
+
+    return reply.send({
+      success: true,
+      data: {
+        users,
+        pagination: {
+          page: query.page,
+          limit: query.limit,
+          total,
+          totalPages: Math.ceil(total / query.limit),
+        },
+      },
+    });
+  });
+
+  app.get('/users/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        username: true,
+        role: true,
+        isActive: true,
+        isVerified: true,
+        avatar: true,
+        bio: true,
+        city: true,
+        region: true,
+        country: true,
+        runningLevel: true,
+        rankScore: true,
+        totalDistanceKm: true,
+        createdAt: true,
+        lastSeenAt: true,
+        oauthAccounts: { select: { provider: true, email: true, createdAt: true } },
+        _count: {
+          select: {
+            runSessions: true,
+            posts: true,
+            organizedEvents: true,
+            clubMemberships: true,
+            refreshTokens: true,
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      return reply.status(404).send({ success: false, message: 'User not found' });
+    }
+
+    return reply.send({ success: true, data: user });
+  });
+
+  app.post('/users/:id/suspend', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+    const body = adminSuspendUserSchema.parse(request.body || {});
+
+    if (id === admin.id) {
+      return reply.status(400).send({
+        success: false,
+        message: 'Cannot suspend your own admin account',
+      });
+    }
+
+    const existing = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, role: true, isActive: true },
+    });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'User not found' });
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.user.update({
+        where: { id },
+        data: {
+          isActive: false,
+          isOnline: false,
+          tokenVersion: { increment: 1 },
+        },
+        select: { id: true, email: true, isActive: true, role: true },
+      });
+
+      await tx.refreshToken.deleteMany({ where: { userId: id } });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'SUSPEND_USER',
+          targetType: 'USER',
+          targetId: id,
+          before: { isActive: existing.isActive },
+          after: { isActive: next.isActive, reason: body.reason || null },
+        },
+        tx
+      );
+
+      return next;
+    });
+
+    return reply.send({ success: true, data: updated, message: 'User suspended' });
+  });
+
+  app.post('/users/:id/unsuspend', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+
+    const existing = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, isActive: true },
+    });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'User not found' });
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.user.update({
+        where: { id },
+        data: { isActive: true },
+        select: { id: true, email: true, isActive: true, role: true },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'UNSUSPEND_USER',
+          targetType: 'USER',
+          targetId: id,
+          before: { isActive: existing.isActive },
+          after: { isActive: next.isActive },
+        },
+        tx
+      );
+
+      return next;
+    });
+
+    return reply.send({ success: true, data: updated, message: 'User unsuspended' });
+  });
+
+  app.patch('/users/:id/role', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+    const body = adminUpdateUserRoleSchema.parse(request.body);
+
+    if (id === admin.id && body.role !== 'SUPER_ADMIN') {
+      return reply.status(400).send({
+        success: false,
+        message: 'Cannot remove your own SUPER_ADMIN role',
+      });
+    }
+
+    const existing = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, role: true },
+    });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'User not found' });
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.user.update({
+        where: { id },
+        data: { role: body.role as UserRole },
+        select: { id: true, email: true, name: true, username: true, role: true },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'CHANGE_USER_ROLE',
+          targetType: 'USER',
+          targetId: id,
+          before: { role: existing.role },
+          after: { role: next.role },
+        },
+        tx
+      );
+
+      return next;
+    });
+
+    return reply.send({ success: true, data: updated });
+  });
+
+  app.post('/users/:id/force-password-reset', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+    const body = adminForcePasswordResetSchema.parse(request.body || {});
+
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, name: true, passwordHash: true, tokenVersion: true },
+    });
+    if (!user) {
+      return reply.status(404).send({ success: false, message: 'User not found' });
+    }
+
+    const code = crypto.randomInt(100000, 1000000).toString();
+    const codeHash = hashResetCode(user.id, code);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.passwordResetToken.updateMany({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: new Date() },
+      });
+
+      await tx.passwordResetToken.create({
+        data: {
+          userId: user.id,
+          codeHash,
+          expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        },
+      });
+
+      await tx.user.update({
+        where: { id: user.id },
+        data: { tokenVersion: { increment: 1 } },
+      });
+
+      await tx.refreshToken.deleteMany({ where: { userId: user.id } });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'FORCE_PASSWORD_RESET',
+          targetType: 'USER',
+          targetId: user.id,
+          before: { tokenVersion: user.tokenVersion },
+          after: { tokenVersion: user.tokenVersion + 1, emailDispatched: body.sendEmail },
+        },
+        tx
+      );
+    });
+
+    let emailSent = false;
+    if (body.sendEmail) {
+      try {
+        await sendPasswordResetEmail({
+          to: user.email,
+          name: user.name,
+          code,
+          locale: 'en',
+          isGoogleOnly: !user.passwordHash,
+          expiresInMinutes: 10,
+        });
+        emailSent = true;
+      } catch (err: any) {
+        app.log.warn(
+          { errMessage: err?.message, userId: user.id },
+          'Admin force-password-reset failed to dispatch email cleanly'
+        );
+      }
+    }
+
+    return reply.send({
+      success: true,
+      data: {
+        sessionsInvalidated: true,
+        emailSent,
+      },
+      message: 'All sessions invalidated and password reset code issued.',
+    });
+  });
+
+  app.delete('/users/:id', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+
+    if (id === admin.id) {
+      return reply.status(400).send({
+        success: false,
+        message: 'Cannot delete your own admin account',
+      });
+    }
+
+    const existing = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, username: true, role: true },
+    });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'User not found' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      // Remove relations that lack cascading FK before deleting user
+      await tx.report.deleteMany({ where: { reporterId: id } });
+      await tx.comment.deleteMany({ where: { authorId: id } });
+      await tx.like.deleteMany({ where: { userId: id } });
+      await tx.follow.deleteMany({ where: { OR: [{ followerId: id }, { followingId: id }] } });
+      await tx.notification.deleteMany({ where: { userId: id } });
+      await tx.userSettings.deleteMany({ where: { userId: id } });
+      await tx.post.deleteMany({ where: { authorId: id } });
+      await tx.eventParticipant.deleteMany({ where: { userId: id } });
+      await tx.event.deleteMany({ where: { organizerId: id } });
+      await tx.user.delete({ where: { id } });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'DELETE_USER',
+          targetType: 'USER',
+          targetId: id,
+          before: existing,
+          after: null,
+        },
+        tx
+      );
+    });
+
+    return reply.send({ success: true, message: 'User deleted' });
+  });
+
+  // ─── Clubs Management ────────────────────────────────────
+
+  app.get('/clubs', async (request, reply) => {
+    const query = adminClubQuerySchema.parse(request.query);
+    const skip = (query.page - 1) * query.limit;
+
+    const where: Prisma.ClubWhereInput = query.search
+      ? {
+          OR: [
+            { name: { contains: query.search, mode: 'insensitive' } },
+            { city: { contains: query.search, mode: 'insensitive' } },
+          ],
+        }
+      : {};
+
+    const [total, clubs] = await Promise.all([
+      prisma.club.count({ where }),
+      prisma.club.findMany({
+        where,
+        skip,
+        take: query.limit,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          members: {
+            where: { role: { in: [ClubRole.ADMIN, ClubRole.OWNER] } },
+            include: {
+              user: { select: { id: true, name: true, username: true, email: true } },
+            },
+          },
+          _count: { select: { members: true, posts: true, challenges: true } },
+        },
+      }),
+    ]);
+
+    return reply.send({
+      success: true,
+      data: {
+        clubs,
+        pagination: {
+          page: query.page,
+          limit: query.limit,
+          total,
+          totalPages: Math.ceil(total / query.limit),
+        },
+      },
+    });
+  });
+
+  app.post('/clubs', async (request, reply) => {
+    const admin = request.adminUser;
+    const body = adminCreateClubSchema.parse(request.body);
+
+    const club = await prisma.$transaction(async (tx) => {
+      const created = await tx.club.create({
+        data: {
+          name: body.name,
+          description: body.description,
+          coverUrl: body.coverUrl,
+          avatarUrl: body.avatarUrl,
+          city: body.city,
+          country: body.country,
+          sportType: body.sportType as any,
+          isPrivate: body.isPrivate,
+          members: {
+            create: {
+              userId: admin.id,
+              role: ClubRole.OWNER,
+            },
+          },
+        },
+        include: { _count: { select: { members: true } } },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'CREATE_CLUB',
+          targetType: 'CLUB',
+          targetId: created.id,
+          before: null,
+          after: { name: created.name, city: created.city, sportType: created.sportType },
+        },
+        tx
+      );
+
+      return created;
+    });
+
+    return reply.status(201).send({ success: true, data: club });
+  });
+
+  app.patch('/clubs/:id', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+    const body = adminUpdateClubSchema.parse(request.body);
+
+    const existing = await prisma.club.findUnique({ where: { id } });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'Club not found' });
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.club.update({
+        where: { id },
+        data: {
+          name: body.name,
+          description: body.description,
+          coverUrl: body.coverUrl,
+          avatarUrl: body.avatarUrl,
+          city: body.city,
+          country: body.country,
+          sportType: body.sportType as any,
+          isPrivate: body.isPrivate,
+        },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'UPDATE_CLUB',
+          targetType: 'CLUB',
+          targetId: id,
+          before: existing,
+          after: next,
+        },
+        tx
+      );
+
+      return next;
+    });
+
+    return reply.send({ success: true, data: updated });
+  });
+
+  app.delete('/clubs/:id', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+
+    const existing = await prisma.club.findUnique({ where: { id } });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'Club not found' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.club.delete({ where: { id } });
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'DELETE_CLUB',
+          targetType: 'CLUB',
+          targetId: id,
+          before: existing,
+          after: null,
+        },
+        tx
+      );
+    });
+
+    return reply.send({ success: true, message: 'Club deleted' });
+  });
+
+  app.post('/clubs/:id/admins', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id: clubId } = request.params as { id: string };
+    const body = adminAssignClubAdminSchema.parse(request.body);
+
+    const [club, targetUser] = await Promise.all([
+      prisma.club.findUnique({ where: { id: clubId }, select: { id: true, name: true } }),
+      prisma.user.findUnique({ where: { id: body.userId }, select: { id: true, name: true } }),
+    ]);
+    if (!club) return reply.status(404).send({ success: false, message: 'Club not found' });
+    if (!targetUser) return reply.status(404).send({ success: false, message: 'User not found' });
+
+    const existingMembership = await prisma.clubMember.findUnique({
+      where: { clubId_userId: { clubId, userId: body.userId } },
+    });
+
+    const member = await prisma.$transaction(async (tx) => {
+      const upserted = await tx.clubMember.upsert({
+        where: { clubId_userId: { clubId, userId: body.userId } },
+        create: { clubId, userId: body.userId, role: ClubRole.ADMIN },
+        update: { role: ClubRole.ADMIN },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'ASSIGN_CLUB_ADMIN',
+          targetType: 'CLUB_MEMBER',
+          targetId: `${clubId}:${body.userId}`,
+          before: existingMembership ? { role: existingMembership.role } : null,
+          after: { role: upserted.role },
+        },
+        tx
+      );
+
+      return upserted;
+    });
+
+    return reply.send({ success: true, data: member });
+  });
+
+  app.delete('/clubs/:id/admins/:userId', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id: clubId, userId } = request.params as { id: string; userId: string };
+
+    const existingMembership = await prisma.clubMember.findUnique({
+      where: { clubId_userId: { clubId, userId } },
+    });
+    if (!existingMembership) {
+      return reply.status(404).send({ success: false, message: 'Club membership not found' });
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.clubMember.update({
+        where: { clubId_userId: { clubId, userId } },
+        data: { role: ClubRole.MEMBER },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'REMOVE_CLUB_ADMIN',
+          targetType: 'CLUB_MEMBER',
+          targetId: `${clubId}:${userId}`,
+          before: { role: existingMembership.role },
+          after: { role: next.role },
+        },
+        tx
+      );
+
+      return next;
+    });
+
+    return reply.send({ success: true, data: updated });
+  });
+
+  // ─── Sports Registry Management ──────────────────────────
+
+  app.get('/sports', async (_request, reply) => {
+    const sports = await prisma.sport.findMany({
+      orderBy: [{ isActive: 'desc' }, { label: 'asc' }],
+    });
+    return reply.send({ success: true, data: sports });
+  });
+
+  app.post('/sports', async (request, reply) => {
+    const admin = request.adminUser;
+    const body = adminCreateSportSchema.parse(request.body);
+
+    const existing = await prisma.sport.findUnique({ where: { name: body.name } });
+    if (existing) {
+      return reply.status(409).send({ success: false, message: 'Sport slug already exists' });
+    }
+
+    const created = await prisma.$transaction(async (tx) => {
+      const sport = await tx.sport.create({
+        data: {
+          name: body.name,
+          label: body.label,
+          icon: body.icon,
+          color: body.color,
+          trackingMode: body.trackingMode,
+          isActive: body.isActive,
+        },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'CREATE_SPORT',
+          targetType: 'SPORT',
+          targetId: sport.id,
+          before: null,
+          after: sport,
+        },
+        tx
+      );
+
+      return sport;
+    });
+
+    return reply.status(201).send({ success: true, data: created });
+  });
+
+  app.patch('/sports/:id', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+    const body = adminUpdateSportSchema.parse(request.body);
+
+    const existing = await prisma.sport.findUnique({ where: { id } });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'Sport not found' });
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.sport.update({
+        where: { id },
+        data: {
+          label: body.label,
+          icon: body.icon,
+          color: body.color,
+          trackingMode: body.trackingMode,
+          isActive: body.isActive,
+        },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'UPDATE_SPORT',
+          targetType: 'SPORT',
+          targetId: id,
+          before: existing,
+          after: next,
+        },
+        tx
+      );
+
+      return next;
+    });
+
+    return reply.send({ success: true, data: updated });
+  });
+
+  // ─── Content Moderation & Reports ────────────────────────
+
+  app.get('/reports', async (request, reply) => {
+    const query = adminReportQuerySchema.parse(request.query);
+    const skip = (query.page - 1) * query.limit;
+
+    const where: Prisma.ReportWhereInput = {};
+    if (query.status) where.status = query.status as any;
+    if (query.targetType) where.targetType = query.targetType as any;
+
+    const [total, reports] = await Promise.all([
+      prisma.report.count({ where }),
+      prisma.report.findMany({
+        where,
+        skip,
+        take: query.limit,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          reporter: { select: { id: true, name: true, username: true, email: true } },
+        },
+      }),
+    ]);
+
+    return reply.send({
+      success: true,
+      data: {
+        reports,
+        pagination: {
+          page: query.page,
+          limit: query.limit,
+          total,
+          totalPages: Math.ceil(total / query.limit),
+        },
+      },
+    });
+  });
+
+  app.patch('/reports/:id', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+    const body = adminReviewReportSchema.parse(request.body);
+
+    const existing = await prisma.report.findUnique({ where: { id } });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'Report not found' });
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.report.update({
+        where: { id },
+        data: { status: body.status as any },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'REVIEW_REPORT',
+          targetType: 'REPORT',
+          targetId: id,
+          before: { status: existing.status },
+          after: { status: next.status, note: body.note || null },
+        },
+        tx
+      );
+
+      return next;
+    });
+
+    return reply.send({ success: true, data: updated });
+  });
+
+  app.delete('/reports/:id', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+
+    const existing = await prisma.report.findUnique({ where: { id } });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'Report not found' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.report.delete({ where: { id } });
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'DELETE_REPORT',
+          targetType: 'REPORT',
+          targetId: id,
+          before: existing,
+          after: null,
+        },
+        tx
+      );
+    });
+
+    return reply.send({ success: true, message: 'Report removed' });
+  });
+
+  app.delete('/posts/:id', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+
+    const existing = await prisma.post.findUnique({
+      where: { id },
+      select: { id: true, authorId: true, content: true, sportId: true },
+    });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'Post not found' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.report.updateMany({
+        where: { targetType: 'POST', targetId: id, status: 'PENDING' },
+        data: { status: 'RESOLVED' },
+      });
+      await tx.post.delete({ where: { id } });
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'DELETE_POST',
+          targetType: 'POST',
+          targetId: id,
+          before: existing,
+          after: null,
+        },
+        tx
+      );
+    });
+
+    return reply.send({ success: true, message: 'Post deleted by admin' });
+  });
+
+  app.delete('/comments/:id', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+
+    const existing = await prisma.comment.findUnique({
+      where: { id },
+      select: { id: true, authorId: true, postId: true, content: true },
+    });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'Comment not found' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.report.updateMany({
+        where: { targetType: 'COMMENT', targetId: id, status: 'PENDING' },
+        data: { status: 'RESOLVED' },
+      });
+      await tx.comment.delete({ where: { id } });
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'DELETE_COMMENT',
+          targetType: 'COMMENT',
+          targetId: id,
+          before: existing,
+          after: null,
+        },
+        tx
+      );
+    });
+
+    return reply.send({ success: true, message: 'Comment deleted by admin' });
+  });
+
+  app.delete('/events/:id', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+
+    const existing = await prisma.event.findUnique({
+      where: { id },
+      select: { id: true, title: true, organizerId: true, sportId: true },
+    });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'Event not found' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.report.updateMany({
+        where: { targetType: 'EVENT', targetId: id, status: 'PENDING' },
+        data: { status: 'RESOLVED' },
+      });
+      await tx.event.delete({ where: { id } });
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'DELETE_EVENT',
+          targetType: 'EVENT',
+          targetId: id,
+          before: existing,
+          after: null,
+        },
+        tx
+      );
+    });
+
+    return reply.send({ success: true, message: 'Event deleted by admin' });
+  });
+
+  app.delete('/chat/messages/:id', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+
+    const existing = await prisma.message.findUnique({
+      where: { id },
+      select: { id: true, conversationId: true, senderId: true, text: true },
+    });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'Message not found' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.report.updateMany({
+        where: { targetType: 'MESSAGE', targetId: id, status: 'PENDING' },
+        data: { status: 'RESOLVED' },
+      });
+      await tx.message.delete({ where: { id } });
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'DELETE_CHAT_MESSAGE',
+          targetType: 'MESSAGE',
+          targetId: id,
+          before: existing,
+          after: null,
+        },
+        tx
+      );
+    });
+
+    return reply.send({ success: true, message: 'Chat message deleted by admin' });
+  });
+
+  // ─── Points Ledger & Dry-Run Recalculation ───────────────
+
+  app.get('/users/:id/points', async (request, reply) => {
+    const { id } = request.params as { id: string };
+
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, name: true, username: true, rankScore: true },
+    });
+    if (!user) {
+      return reply.status(404).send({ success: false, message: 'User not found' });
+    }
+
+    const transactions = await prisma.pointsTransaction.findMany({
+      where: { userId: id },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      include: {
+        sport: { select: { id: true, name: true, label: true, color: true } },
+      },
+    });
+
+    const totalsBySport: Record<string, { label: string; points: number }> = {};
+    for (const tx of transactions) {
+      if (tx.voidedAt) continue;
+      const key = tx.sport.name;
+      if (!totalsBySport[key]) {
+        totalsBySport[key] = { label: tx.sport.label, points: 0 };
+      }
+      totalsBySport[key].points += tx.points;
+    }
+
+    return reply.send({
+      success: true,
+      data: {
+        user,
+        transactions,
+        totalsBySport,
+      },
+    });
+  });
+
+  app.post('/points/transactions/:id/void', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+    const body = adminVoidPointsSchema.parse(request.body);
+
+    const existing = await prisma.pointsTransaction.findUnique({
+      where: { id },
+    });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'Points transaction not found' });
+    }
+    if (existing.voidedAt) {
+      return reply.status(400).send({ success: false, message: 'Transaction is already voided' });
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.pointsTransaction.update({
+        where: { id },
+        data: {
+          voidedAt: new Date(),
+          label: `${existing.label} [VOIDED: ${body.reason}]`,
+        },
+      });
+
+      const activeSum = await tx.pointsTransaction.aggregate({
+        where: { userId: existing.userId, voidedAt: null },
+        _sum: { points: true },
+      });
+      const recomputedRankScore = Math.max(0, activeSum._sum.points || 0);
+
+      await tx.user.update({
+        where: { id: existing.userId },
+        data: { rankScore: recomputedRankScore },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'VOID_POINTS_TRANSACTION',
+          targetType: 'POINTS_TRANSACTION',
+          targetId: id,
+          before: { points: existing.points, voidedAt: null, label: existing.label },
+          after: {
+            points: existing.points,
+            voidedAt: next.voidedAt,
+            reason: body.reason,
+            recomputedRankScore,
+          },
+        },
+        tx
+      );
+
+      return { transaction: next, recomputedRankScore };
+    });
+
+    return reply.send({ success: true, data: updated });
+  });
+
+  app.post('/points/recalculate-dry-run', async (request, reply) => {
+    const admin = request.adminUser;
+    const body = adminRecalculatePointsSchema.parse(request.body || {});
+
+    const userFilter: Prisma.UserWhereInput = body.userId ? { id: body.userId } : {};
+    const users = await prisma.user.findMany({
+      where: userFilter,
+      select: { id: true, username: true, rankScore: true },
+      take: 200,
+    });
+
+    const previewDeltas: Array<{
+      userId: string;
+      username: string;
+      currentPoints: number;
+      simulatedActivityPoints: number;
+      delta: number;
+    }> = [];
+
+    for (const u of users) {
+      const [currentAgg, sessions] = await Promise.all([
+        prisma.pointsTransaction.aggregate({
+          where: { userId: u.id, voidedAt: null },
+          _sum: { points: true },
+        }),
+        prisma.runSession.findMany({
+          where: { userId: u.id, status: 'COMPLETED' },
+          include: { sport: true },
+        }),
+      ]);
+
+      let simulatedActivityPoints = 0;
+      for (const s of sessions) {
+        const canonicalSport = normalizeSportScoringId(s.sport?.name || s.sportType || 'running');
+        const evalResult = calculateActivityPoints({
+          sportId: canonicalSport,
+          distanceKm: s.distanceKm,
+          durationSec: s.durationSec,
+          elevationGainM: s.elevationGainM,
+          metadata: (s.metadata as Record<string, unknown> | null) || undefined,
+          isPersonalRecord: false,
+        });
+        simulatedActivityPoints += evalResult.totalPoints;
+      }
+
+      const currentPoints = Math.max(0, currentAgg._sum.points || 0);
+      if (currentPoints !== simulatedActivityPoints || body.userId) {
+        previewDeltas.push({
+          userId: u.id,
+          username: u.username,
+          currentPoints,
+          simulatedActivityPoints,
+          delta: simulatedActivityPoints - currentPoints,
+        });
+      }
+    }
+
+    await writeAuditLog({
+      adminId: admin.id,
+      action: 'POINTS_RECALCULATION_DRY_RUN',
+      targetType: 'USER',
+      targetId: body.userId || 'ALL',
+      after: {
+        usersScanned: users.length,
+        changedUsersCount: previewDeltas.filter((d) => d.delta !== 0).length,
+      },
+    });
+
+    return reply.send({
+      success: true,
+      data: {
+        dryRun: true,
+        usersScanned: users.length,
+        previewDeltas,
+      },
+    });
+  });
+
+  // ─── Audit Log Viewer ────────────────────────────────────
+
+  app.get('/audit-logs', async (request, reply) => {
+    const query = adminAuditLogQuerySchema.parse(request.query);
+    const skip = (query.page - 1) * query.limit;
+
+    const where: Prisma.AuditLogWhereInput = {};
+    if (query.action) where.action = { contains: query.action, mode: 'insensitive' };
+    if (query.targetType) where.targetType = query.targetType;
+    if (query.adminId) where.adminId = query.adminId;
+
+    const [total, logs] = await Promise.all([
+      prisma.auditLog.count({ where }),
+      prisma.auditLog.findMany({
+        where,
+        skip,
+        take: query.limit,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          admin: { select: { id: true, name: true, username: true, email: true } },
+        },
+      }),
+    ]);
+
+    return reply.send({
+      success: true,
+      data: {
+        logs,
+        pagination: {
+          page: query.page,
+          limit: query.limit,
+          total,
+          totalPages: Math.ceil(total / query.limit),
+        },
+      },
+    });
+  });
+}

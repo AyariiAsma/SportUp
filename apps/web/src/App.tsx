@@ -6,6 +6,7 @@ import { SocialFeedView } from './components/SocialFeedView';
 import { LeaderboardView } from './components/LeaderboardView';
 import { RunHistoryView } from './components/RunHistoryView';
 import { ProfileView } from './components/ProfileView';
+import { AdminView } from './components/AdminView';
 import { FinishRunModal } from './components/FinishRunModal';
 import { CreateEventModal } from './components/CreateEventModal';
 import { NotificationsModal } from './components/NotificationsModal';
@@ -21,7 +22,7 @@ import {
 import { SportEvent, SocialPost, UserProfile, RunSession, SportType } from './types';
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<'explore' | 'tracker' | 'feed' | 'leaderboard' | 'history' | 'profile'>('explore');
+  const [activeTab, setActiveTab] = useState<'explore' | 'tracker' | 'feed' | 'leaderboard' | 'history' | 'profile' | 'admin'>('explore');
   const [currentUser, setCurrentUser] = useState<UserProfile>(CURRENT_USER);
   const [otherUsers, setOtherUsers] = useState<UserProfile[]>(OTHER_USERS);
   const [events, setEvents] = useState<SportEvent[]>(INITIAL_EVENTS);
@@ -274,6 +275,8 @@ export function App() {
             onStartRun={() => setActiveTab('tracker')}
           />
         )}
+
+        {activeTab === 'admin' && <AdminView />}
       </main>
 
       {/* Modals */}

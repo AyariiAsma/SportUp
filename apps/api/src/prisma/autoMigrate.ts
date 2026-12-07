@@ -2,6 +2,7 @@ import { execSync } from 'child_process';
 import path from 'path';
 import { prisma } from './client';
 import { backfillNullPostSports, ensureAllSportsSeeded } from '../lib/sportResolver';
+import { bootstrapAdminsFromEnv } from '../lib/adminBootstrap';
 
 export async function autoMigrate() {
   console.log('🔄 Checking and auto-migrating database schema...');
@@ -83,10 +84,11 @@ export async function autoMigrate() {
     console.error('⚠️ CLI prisma migrate deploy failed:', cliErr.message);
   }
 
-  // Step 3: Seed sports
+  // Step 3: Seed sports & bootstrap admins from ADMIN_EMAILS
   try {
     await ensureAllSportsSeeded(prisma);
-    console.log('✅ Auto-seed sports completed');
+    const promoted = await bootstrapAdminsFromEnv(prisma);
+    console.log(`✅ Auto-seed sports completed (ADMIN_EMAILS promoted: ${promoted})`);
   } catch (seedErr: any) {
     console.warn('⚠️ Auto-seed sports warning:', seedErr.message);
   }

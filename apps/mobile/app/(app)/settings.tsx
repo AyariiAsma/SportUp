@@ -23,7 +23,7 @@ import { useTranslation } from 'react-i18next';
 export default function SettingsScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { logout } = useAuthStore();
+  const { user, logout } = useAuthStore();
   const { t, i18n } = useTranslation();
 
   const [googleBusy, setGoogleBusy] = useState(false);
@@ -311,6 +311,32 @@ export default function SettingsScreen() {
             </View>
           </View>
         </View>
+
+        {/* Administration (SUPER_ADMIN only) */}
+        {user?.role === 'SUPER_ADMIN' ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionHeader}>Administration</Text>
+            <View style={styles.card}>
+              <TouchableOpacity
+                style={styles.row}
+                onPress={() => router.push('/(app)/admin' as any)}
+              >
+                <View style={styles.rowLeft}>
+                  <Ionicons name="shield-checkmark-outline" size={18} color={theme.colors.primary} />
+                  <View>
+                    <Text style={styles.rowLabel} maxFontSizeMultiplier={1.3}>
+                      Admin Panel
+                    </Text>
+                    <Text style={styles.connectedSub} maxFontSizeMultiplier={1.3}>
+                      Users, Clubs, Sports, Reports, Points & Audit Log
+                    </Text>
+                  </View>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
 
         {/* Account Actions */}
         <View style={styles.section}>
