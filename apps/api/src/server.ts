@@ -26,6 +26,7 @@ import { partnerRoutes } from './modules/partners/partner.routes';
 import { chatRoutes } from './modules/chat/chat.routes';
 import { pointsRoutes } from './modules/points/points.routes';
 import { autoMigrate } from './prisma/autoMigrate';
+import { getMailDiagnosticStatus } from './lib/mailer';
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -188,6 +189,11 @@ async function start() {
   try {
     await autoMigrate();
     const app = await buildServer();
+
+    const mailDiag = getMailDiagnosticStatus();
+    console.log(
+      `📧 MAIL provider configured: ${mailDiag.configured ? 'yes' : 'no'} (mode=${mailDiag.mode}, from=${mailDiag.from}, sandboxSender=${mailDiag.sandboxSender})`
+    );
 
     await app.listen({ port: PORT, host: HOST });
     console.log(`\n🏃 SportUp API running at http://${HOST}:${PORT}`);

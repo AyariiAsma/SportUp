@@ -70,17 +70,17 @@ export async function autoMigrate() {
     console.warn('⚠️ Post sport backfill warning:', backfillErr.message);
   }
 
-  // Step 2: Run prisma db push via CLI to synchronize full schema
+  // Step 2: Run versioned Prisma migrations via CLI
   try {
     const schemaPath = path.resolve(__dirname, '../../prisma/schema.prisma');
-    console.log('🚀 Running prisma db push...');
-    const out = execSync(`npx prisma db push --schema="${schemaPath}" --accept-data-loss --skip-generate`, {
+    console.log('🚀 Running prisma migrate deploy...');
+    const out = execSync(`npx prisma migrate deploy --schema="${schemaPath}"`, {
       encoding: 'utf-8',
       env: process.env,
     });
-    console.log('✅ prisma db push output:\n', out);
+    console.log('✅ prisma migrate deploy output:\n', out);
   } catch (cliErr: any) {
-    console.error('⚠️ CLI prisma db push failed:', cliErr.message);
+    console.error('⚠️ CLI prisma migrate deploy failed:', cliErr.message);
   }
 
   // Step 3: Seed sports

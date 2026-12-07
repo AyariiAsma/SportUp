@@ -198,6 +198,46 @@ function getMailFrom(): string {
   return 'SportUp <onboarding@resend.dev>';
 }
 
+export interface MailDiagnosticStatus {
+  configured: boolean;
+  mode: 'smtp' | 'brevo' | 'resend' | 'none';
+  from: string;
+  sandboxSender: boolean;
+}
+
+/**
+ * Safe diagnostic summary for startup logs and admin health checks (never leaks credentials).
+ */
+export function getMailDiagnosticStatus(): MailDiagnosticStatus {
+  const smtpHost = process.env.SMTP_HOST?.trim();
+  const providerKey = process.env.MAIL_PROVIDER_KEY?.trim();
+  const from = getMailFrom();
+
+  const mode: MailDiagnosticStatus['mode'] = smtpHost
+    ? 'smtp'
+    : providerKey?.startsWith('xkeysib-')
+      ? 'brevo'
+      : providerKey
+        ? 'resend'
+        : 'none';
+
+  return {
+    configured: mode !== 'none',
+    mode,
+    from,
+    sandboxSender: from.includes('onboarding@resend.dev'),
+  };
+}
+
+export class MailProviderNotConfiguredError extends Error {
+  statusCode = 503;
+
+  constructor(message = 'Mail provider is not configured (set MAIL_PROVIDER_KEY or SMTP_HOST).') {
+    super(message);
+    this.name = 'MailProviderNotConfiguredError';
+  }
+}
+
 function parseFromHeader(fromHeader: string): { name?: string; email: string } {
   const match = fromHeader.match(/^(.*)<([^>]+)>$/);
   if (match) {
@@ -255,10 +295,10 @@ export async function sendMail(msg: SendMailOptions): Promise<void> {
   }
 
   if (!providerKey) {
-    console.warn(
-      `[Mailer] MAIL_PROVIDER_KEY and SMTP_HOST are not configured. Email "${msg.subject}" to ${msg.to} was NOT sent.`
+    console.error(
+      `[Mailer] Delivery aborted: MAIL_PROVIDER_KEY and SMTP_HOST are not configured. Email "${msg.subject}" to ${msg.to} was NOT sent.`
     );
-    return;
+    throw new MailProviderNotConfiguredError();
   }
 
   if (from.includes('onboarding@resend.dev')) {

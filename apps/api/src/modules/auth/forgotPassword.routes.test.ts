@@ -7,6 +7,7 @@ import { buildServer } from '../../server';
 import { prisma } from '../../prisma/client';
 import {
   buildPasswordResetTemplate,
+  getMailDiagnosticStatus,
   setMailTransportForTests,
   type SendMailOptions,
 } from '../../lib/mailer';
@@ -330,5 +331,42 @@ describe('Forgot Password & Reset Password Flow', () => {
       payload: { email: `ipcheck_6_${Date.now()}@test.sportup.app` },
     });
     assert.equal(ipLimitedRes.statusCode, 429);
+  });
+
+  it('reports mail diagnostic status safely and keeps generic 200 when delivery fails or is unconfigured', async () => {
+    const prevKey = process.env.MAIL_PROVIDER_KEY;
+    const prevHost = process.env.SMTP_HOST;
+    try {
+      delete process.env.MAIL_PROVIDER_KEY;
+      delete process.env.SMTP_HOST;
+      const unconfigured = getMailDiagnosticStatus();
+      assert.equal(unconfigured.configured, false);
+      assert.equal(unconfigured.mode, 'none');
+
+      process.env.MAIL_PROVIDER_KEY = 're_secret_test_key_never_leaked';
+      const configured = getMailDiagnosticStatus();
+      assert.equal(configured.configured, true);
+      assert.equal(configured.mode, 'resend');
+      assert.equal(JSON.stringify(configured).includes('re_secret_test_key_never_leaked'), false);
+
+      // Even if delivery throws an error, public endpoint still returns 200 to prevent enumeration
+      const { email } = await createTestUser();
+      setMailTransportForTests(async () => {
+        throw new Error('Resend API error (403): sandbox restriction');
+      });
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/forgot-password',
+        remoteAddress: '10.40.0.1',
+        payload: { email },
+      });
+      assert.equal(res.statusCode, 200);
+    } finally {
+      if (prevKey === undefined) delete process.env.MAIL_PROVIDER_KEY;
+      else process.env.MAIL_PROVIDER_KEY = prevKey;
+      if (prevHost === undefined) delete process.env.SMTP_HOST;
+      else process.env.SMTP_HOST = prevHost;
+    }
   });
 });

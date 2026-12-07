@@ -524,9 +524,15 @@ export async function authRoutes(app: FastifyInstance) {
             isGoogleOnly,
             expiresInMinutes: 10,
           });
-        } catch (err) {
+        } catch (err: any) {
           app.log.error(
-            { err, userId: user.id, email: user.email },
+            {
+              err,
+              errMessage: err?.message,
+              statusCode: err?.statusCode,
+              userId: user.id,
+              email: user.email,
+            },
             'Failed to send password reset email'
           );
         }
