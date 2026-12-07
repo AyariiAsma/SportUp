@@ -3,6 +3,7 @@ import path from 'path';
 import { prisma } from './client';
 import { backfillNullPostSports, ensureAllSportsSeeded } from '../lib/sportResolver';
 import { bootstrapAdminsFromEnv } from '../lib/adminBootstrap';
+import { ensureLegacySchemaBaselined } from '../scripts/migrateOrBaseline';
 
 export async function autoMigrate() {
   console.log('🔄 Checking and auto-migrating database schema...');
@@ -71,8 +72,9 @@ export async function autoMigrate() {
     console.warn('⚠️ Post sport backfill warning:', backfillErr.message);
   }
 
-  // Step 2: Run versioned Prisma migrations via CLI
+  // Step 2: Run versioned Prisma migrations via CLI (baseline legacy db-push DBs cleanly if needed)
   try {
+    await ensureLegacySchemaBaselined(prisma);
     const schemaPath = path.resolve(__dirname, '../../prisma/schema.prisma');
     console.log('🚀 Running prisma migrate deploy...');
     const out = execSync(`npx prisma migrate deploy --schema="${schemaPath}"`, {

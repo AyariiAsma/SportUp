@@ -10,7 +10,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm install --include=dev && npm run build --workspace=apps/api
-    startCommand: cd apps/api && npx prisma migrate deploy && npx tsx prisma/seed.ts && node dist/server.js
+    startCommand: cd apps/api && npx tsx src/scripts/migrateOrBaseline.ts && npx prisma migrate deploy && npx tsx prisma/seed.ts && node dist/server.js
     healthCheckPath: /api/v1/health
     envVars:
       - key: DATABASE_URL
