@@ -8,7 +8,7 @@
       "developmentClient": true,
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_API_URL": "http://10.209.123.159:3000/api/v1"
+        "EXPO_PUBLIC_API_URL": "http://10.236.117.159:3000/api/v1"
       }
     },
     "preview": {
