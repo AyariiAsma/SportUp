@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { ReportStatus, ReportTarget, SportActivityType, UserRole } from '../types/enums';
+import {
+  ClubCreationPolicy,
+  ClubPrivacy,
+  ReportStatus,
+  ReportTarget,
+  SportActivityType,
+  UserRole,
+} from '../types/enums';
 
 export const adminUserListQuerySchema = z.object({
   search: z.string().trim().optional(),
@@ -35,9 +42,12 @@ export const adminCreateClubSchema = z.object({
   description: z.string().trim().max(1000).optional(),
   coverUrl: z.string().url().optional().or(z.literal('')).transform((v) => v || undefined),
   avatarUrl: z.string().url().optional().or(z.literal('')).transform((v) => v || undefined),
+  sportId: z.string().trim().min(1).optional(),
   city: z.string().trim().max(100).optional(),
+  region: z.string().trim().max(100).optional(),
   country: z.string().trim().max(100).optional(),
   sportType: z.nativeEnum(SportActivityType).default(SportActivityType.RUN),
+  privacy: z.nativeEnum(ClubPrivacy).optional(),
   isPrivate: z.boolean().default(false),
 });
 
@@ -45,6 +55,14 @@ export const adminUpdateClubSchema = adminCreateClubSchema.partial();
 
 export const adminAssignClubAdminSchema = z.object({
   userId: z.string().min(1, 'User ID is required'),
+});
+
+export const adminClubPolicySchema = z.object({
+  clubCreationPolicy: z.nativeEnum(ClubCreationPolicy),
+});
+
+export const adminReviewClubRequestSchema = z.object({
+  note: z.string().trim().max(500).optional(),
 });
 
 export const adminCreateSportSchema = z.object({

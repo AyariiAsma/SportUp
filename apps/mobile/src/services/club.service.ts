@@ -1,85 +1,252 @@
 import { api } from './api';
 import {
-  CreateClubInput,
-  ClubQueryInput,
+  ClubMemberStatus,
+  ClubPrivacy,
+  ClubRole,
   SportActivityType,
 } from '@sportup/shared';
+
+export interface ClubSportSummary {
+  id: string;
+  name: string;
+  label: string;
+  icon: string;
+  color: string;
+}
 
 export interface ClubItem {
   id: string;
   name: string;
+  slug: string;
   description?: string | null;
   coverUrl?: string | null;
   avatarUrl?: string | null;
+  sportId?: string | null;
+  sport?: ClubSportSummary | null;
   city?: string | null;
+  region?: string | null;
   country?: string | null;
   sportType: SportActivityType;
+  privacy: ClubPrivacy | `${ClubPrivacy}`;
   isPrivate: boolean;
+  memberCount: number;
   membersCount: number;
+  eventsCount?: number;
   challengesCount: number;
   isMember: boolean;
-  myRole?: 'MEMBER' | 'ADMIN' | 'OWNER' | null;
-}
-
-export interface ClubPostItem {
-  id: string;
-  content: string;
-  mediaUrls: string[];
-  createdAt: string;
-  author: {
-    id: string;
-    name: string;
-    username: string;
-    avatar?: string | null;
-  };
+  myStatus?: ClubMemberStatus | `${ClubMemberStatus}` | null;
+  myRole?: ClubRole | `${ClubRole}` | null;
+  canManage?: boolean;
+  restricted?: boolean;
+  pendingRequestsCount?: number;
 }
 
 export interface ClubLeaderboardEntry {
   rank: number;
-  totalDistanceKm: number;
-  activitiesCount: number;
-  totalDurationSec: number;
+  role?: string;
   user: {
     id: string;
     name: string;
     username: string;
     avatar?: string | null;
+    rankScore?: number;
   };
+  points: number;
+  sportPoints: number;
+  totalDistanceKm: number;
+  activitiesCount: number;
+  totalDurationSec: number;
 }
 
 export const clubService = {
-  async exploreClubs(params?: ClubQueryInput): Promise<{ clubs: ClubItem[]; total: number }> {
-    const res = await api.get('/clubs/explore', { params });
-    return res.data.data;
+  async exploreClubs(params?: {
+    search?: string;
+    sportId?: string;
+    sportType?: SportActivityType;
+    city?: string;
+    region?: string;
+    privacy?: string;
+    cursor?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const res = await api.get('/clubs', { params });
+    return res.data.data as {
+      clubs: ClubItem[];
+      total: number;
+      nextCursor: string | null;
+      hasMore: boolean;
+      clubCreationPolicy: 'ADMIN_ONLY' | 'ANY_USER_WITH_APPROVAL';
+    };
   },
 
-  async getClubDetails(id: string): Promise<ClubItem & { members: any[]; posts: ClubPostItem[] }> {
+  async getMyClubs() {
+    const res = await api.get('/me/clubs');
+    return res.data.data as {
+      clubs: ClubItem[];
+      activeClubs: ClubItem[];
+      pendingClubs: ClubItem[];
+    };
+  },
+
+  async getClub(id: string) {
     const res = await api.get(`/clubs/${id}`);
-    return res.data.data;
+    return res.data.data as ClubItem & {
+      members: any[];
+      upcomingEvents: any[];
+      challenges: any[];
+    };
   },
 
-  async createClub(data: CreateClubInput): Promise<ClubItem> {
+  async createClub(data: {
+    name: string;
+    description?: string;
+    sportId?: string;
+    city?: string;
+    region?: string;
+    country?: string;
+    sportType?: SportActivityType;
+    privacy?: string;
+    avatarUrl?: string;
+    coverUrl?: string;
+  }) {
     const res = await api.post('/clubs', data);
+    return res.data;
+  },
+
+  async updateClub(
+    id: string,
+    data: {
+      name?: string;
+      description?: string;
+      sportId?: string;
+      city?: string;
+      region?: string;
+      privacy?: string;
+      avatarUrl?: string;
+      coverUrl?: string;
+    }
+  ) {
+    const res = await api.patch(`/clubs/${id}`, data);
     return res.data.data;
   },
 
-  async joinClub(id: string): Promise<{ isMember: boolean; message: string }> {
+  async requestClub(data: {
+    name: string;
+    description?: string;
+    sportId?: string;
+    city?: string;
+    region?: string;
+    privacy?: string;
+    avatarUrl?: string;
+    coverUrl?: string;
+  }) {
+    const res = await api.post('/clubs/requests', data);
+    return res.data.data;
+  },
+
+  async getMyClubRequests() {
+    const res = await api.get('/clubs/requests/mine');
+    return res.data.data as any[];
+  },
+
+  async joinClub(id: string) {
     const res = await api.post(`/clubs/${id}/join`);
     return res.data.data;
   },
 
-  async getClubPosts(id: string): Promise<ClubPostItem[]> {
-    const res = await api.get(`/clubs/${id}/posts`);
+  async leaveClub(id: string) {
+    const res = await api.delete(`/clubs/${id}/leave`);
     return res.data.data;
   },
 
-  async createClubPost(id: string, content: string, mediaUrls: string[] = []): Promise<ClubPostItem> {
-    const res = await api.post(`/clubs/${id}/posts`, { content, mediaUrls });
+  async getJoinRequests(clubId: string) {
+    const res = await api.get(`/clubs/${clubId}/requests`);
+    return res.data.data as any[];
+  },
+
+  async approveJoinRequest(clubId: string, userId: string) {
+    const res = await api.post(`/clubs/${clubId}/requests/${userId}/approve`);
     return res.data.data;
   },
 
-  async getClubLeaderboard(id: string): Promise<ClubLeaderboardEntry[]> {
-    const res = await api.get(`/clubs/${id}/leaderboard`);
+  async rejectJoinRequest(clubId: string, userId: string) {
+    const res = await api.post(`/clubs/${clubId}/requests/${userId}/reject`);
+    return res.data;
+  },
+
+  async getMembers(clubId: string) {
+    const res = await api.get(`/clubs/${clubId}/members`);
+    return res.data.data as any[];
+  },
+
+  async inviteMember(clubId: string, userId: string) {
+    const res = await api.post(`/clubs/${clubId}/invite`, { userId });
+    return res.data.data;
+  },
+
+  async updateMemberRole(clubId: string, userId: string, role: string) {
+    const res = await api.patch(`/clubs/${clubId}/members/${userId}/role`, { role });
+    return res.data.data;
+  },
+
+  async removeMember(clubId: string, userId: string) {
+    const res = await api.delete(`/clubs/${clubId}/members/${userId}`);
+    return res.data;
+  },
+
+  async banMember(clubId: string, userId: string, reason?: string) {
+    const res = await api.post(`/clubs/${clubId}/members/${userId}/ban`, { reason });
+    return res.data.data;
+  },
+
+  async unbanMember(clubId: string, userId: string) {
+    const res = await api.post(`/clubs/${clubId}/members/${userId}/unban`);
+    return res.data;
+  },
+
+  async getClubEvents(clubId: string) {
+    const res = await api.get(`/clubs/${clubId}/events`);
+    return res.data.data as any[];
+  },
+
+  async createClubEvent(
+    clubId: string,
+    payload: {
+      title: string;
+      description: string;
+      startAt: string;
+      locationName?: string;
+      city?: string;
+      distanceKm?: number;
+      maxParticipants?: number;
+    }
+  ) {
+    const res = await api.post(`/clubs/${clubId}/events`, payload);
+    return res.data.data;
+  },
+
+  async getClubPosts(clubId: string) {
+    const res = await api.get(`/clubs/${clubId}/posts`);
+    return res.data.data as any[];
+  },
+
+  async createClubPost(
+    clubId: string,
+    content: string,
+    mediaUrls: string[] = [],
+    isAnnouncement = false
+  ) {
+    const res = await api.post(`/clubs/${clubId}/posts`, {
+      content,
+      mediaUrls,
+      isAnnouncement,
+    });
+    return res.data.data;
+  },
+
+  async getLeaderboard(clubId: string): Promise<ClubLeaderboardEntry[]> {
+    const res = await api.get(`/clubs/${clubId}/leaderboard`);
     return res.data.data;
   },
 };

@@ -1,15 +1,24 @@
 import crypto from 'crypto';
 import { FastifyInstance } from 'fastify';
-import { ClubRole, Prisma, UserRole } from '@prisma/client';
+import {
+  ClubCreationRequestStatus,
+  ClubMemberStatus,
+  ClubRole,
+  NotificationType,
+  Prisma,
+  UserRole,
+} from '@prisma/client';
 import {
   adminAssignClubAdminSchema,
   adminAuditLogQuerySchema,
+  adminClubPolicySchema,
   adminClubQuerySchema,
   adminCreateClubSchema,
   adminCreateSportSchema,
   adminForcePasswordResetSchema,
   adminRecalculatePointsSchema,
   adminReportQuerySchema,
+  adminReviewClubRequestSchema,
   adminReviewReportSchema,
   adminSuspendUserSchema,
   adminUpdateClubSchema,
@@ -23,6 +32,13 @@ import {
 import { prisma } from '../../prisma/client';
 import { requireAdmin, writeAuditLog } from '../../lib/requireAdmin';
 import { getMailDiagnosticStatus, sendPasswordResetEmail } from '../../lib/mailer';
+import {
+  generateUniqueClubSlug,
+  getClubCreationPolicy,
+  normalizeClubPrivacy,
+  setClubCreationPolicy,
+} from '../../lib/clubHelpers';
+import { resolveSportByIdOrName, sportSlugFromActivityType } from '../../lib/sportResolver';
 
 const ADMIN_RATE_LIMIT = {
   max: 120,
@@ -499,25 +515,40 @@ export async function adminRoutes(app: FastifyInstance) {
     const admin = request.adminUser;
     const body = adminCreateClubSchema.parse(request.body);
 
+    const sportSlug = body.sportId || sportSlugFromActivityType(body.sportType);
+    const resolvedSport = await resolveSportByIdOrName(prisma, sportSlug);
+    const { privacy, isPrivate } = normalizeClubPrivacy({
+      privacy: body.privacy,
+      isPrivate: body.isPrivate,
+    });
+    const slug = await generateUniqueClubSlug(prisma, body.name);
+
     const club = await prisma.$transaction(async (tx) => {
       const created = await tx.club.create({
         data: {
           name: body.name,
+          slug,
           description: body.description,
           coverUrl: body.coverUrl,
           avatarUrl: body.avatarUrl,
+          sportId: resolvedSport?.id || null,
           city: body.city,
+          region: body.region,
           country: body.country,
           sportType: body.sportType as any,
-          isPrivate: body.isPrivate,
+          privacy,
+          isPrivate,
+          createdById: admin.id,
+          memberCount: 1,
           members: {
             create: {
               userId: admin.id,
               role: ClubRole.OWNER,
+              status: ClubMemberStatus.ACTIVE,
             },
           },
         },
-        include: { _count: { select: { members: true } } },
+        include: { sport: true, _count: { select: { members: true } } },
       });
 
       await writeAuditLog(
@@ -527,7 +558,7 @@ export async function adminRoutes(app: FastifyInstance) {
           targetType: 'CLUB',
           targetId: created.id,
           before: null,
-          after: { name: created.name, city: created.city, sportType: created.sportType },
+          after: { name: created.name, slug: created.slug, city: created.city, privacy: created.privacy },
         },
         tx
       );
@@ -548,6 +579,20 @@ export async function adminRoutes(app: FastifyInstance) {
       return reply.status(404).send({ success: false, message: 'Club not found' });
     }
 
+    let nextSportId = existing.sportId;
+    if (body.sportId) {
+      const s = await resolveSportByIdOrName(prisma, body.sportId);
+      if (s) nextSportId = s.id;
+    }
+
+    const privacyPatch =
+      body.privacy !== undefined || body.isPrivate !== undefined
+        ? normalizeClubPrivacy({
+            privacy: body.privacy ?? existing.privacy,
+            isPrivate: body.isPrivate,
+          })
+        : {};
+
     const updated = await prisma.$transaction(async (tx) => {
       const next = await tx.club.update({
         where: { id },
@@ -556,10 +601,12 @@ export async function adminRoutes(app: FastifyInstance) {
           description: body.description,
           coverUrl: body.coverUrl,
           avatarUrl: body.avatarUrl,
+          sportId: nextSportId,
           city: body.city,
+          region: body.region,
           country: body.country,
           sportType: body.sportType as any,
-          isPrivate: body.isPrivate,
+          ...privacyPatch,
         },
       });
 
@@ -627,9 +674,14 @@ export async function adminRoutes(app: FastifyInstance) {
     const member = await prisma.$transaction(async (tx) => {
       const upserted = await tx.clubMember.upsert({
         where: { clubId_userId: { clubId, userId: body.userId } },
-        create: { clubId, userId: body.userId, role: ClubRole.ADMIN },
-        update: { role: ClubRole.ADMIN },
+        create: { clubId, userId: body.userId, role: ClubRole.ADMIN, status: ClubMemberStatus.ACTIVE },
+        update: { role: ClubRole.ADMIN, status: ClubMemberStatus.ACTIVE },
       });
+
+      const activeCount = await tx.clubMember.count({
+        where: { clubId, status: ClubMemberStatus.ACTIVE },
+      });
+      await tx.club.update({ where: { id: clubId }, data: { memberCount: activeCount } });
 
       await writeAuditLog(
         {
@@ -674,6 +726,180 @@ export async function adminRoutes(app: FastifyInstance) {
           targetId: `${clubId}:${userId}`,
           before: { role: existingMembership.role },
           after: { role: next.role },
+        },
+        tx
+      );
+
+      return next;
+    });
+
+    return reply.send({ success: true, data: updated });
+  });
+
+  // ─── Club Creation Policy & Approval Requests ─────────────
+
+  app.get('/club-policy', async (_request, reply) => {
+    const policy = await getClubCreationPolicy(prisma);
+    return reply.send({ success: true, data: { clubCreationPolicy: policy } });
+  });
+
+  app.patch('/club-policy', async (request, reply) => {
+    const admin = request.adminUser;
+    const body = adminClubPolicySchema.parse(request.body);
+    const before = await getClubCreationPolicy(prisma);
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await setClubCreationPolicy(tx, body.clubCreationPolicy);
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'UPDATE_CLUB_CREATION_POLICY',
+          targetType: 'APP_SETTING',
+          targetId: 'clubCreationPolicy',
+          before: { clubCreationPolicy: before },
+          after: { clubCreationPolicy: next },
+        },
+        tx
+      );
+      return next;
+    });
+
+    return reply.send({ success: true, data: { clubCreationPolicy: updated } });
+  });
+
+  app.get('/club-requests', async (request, reply) => {
+    const status = (request.query as { status?: string })?.status;
+    const requests = await prisma.clubCreationRequest.findMany({
+      where: status ? { status: status as ClubCreationRequestStatus } : undefined,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        requester: { select: { id: true, name: true, username: true, email: true } },
+        sport: true,
+      },
+    });
+    return reply.send({ success: true, data: requests });
+  });
+
+  app.post('/club-requests/:id/approve', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+    const body = adminReviewClubRequestSchema.parse(request.body || {});
+
+    const reqRow = await prisma.clubCreationRequest.findUnique({ where: { id } });
+    if (!reqRow) {
+      return reply.status(404).send({ success: false, message: 'Club request not found' });
+    }
+    if (reqRow.status !== ClubCreationRequestStatus.PENDING) {
+      return reply.status(400).send({ success: false, message: 'Club request already reviewed' });
+    }
+
+    const slug = await generateUniqueClubSlug(prisma, reqRow.name);
+    const { privacy, isPrivate } = normalizeClubPrivacy({ privacy: reqRow.privacy });
+
+    const result = await prisma.$transaction(async (tx) => {
+      const club = await tx.club.create({
+        data: {
+          name: reqRow.name,
+          slug,
+          description: reqRow.description,
+          sportId: reqRow.sportId,
+          city: reqRow.city,
+          region: reqRow.region,
+          avatarUrl: reqRow.avatarUrl,
+          coverUrl: reqRow.coverUrl,
+          privacy,
+          isPrivate,
+          createdById: reqRow.requesterId,
+          memberCount: 1,
+          members: {
+            create: {
+              userId: reqRow.requesterId,
+              role: ClubRole.OWNER,
+              status: ClubMemberStatus.ACTIVE,
+            },
+          },
+        },
+      });
+
+      const updatedReq = await tx.clubCreationRequest.update({
+        where: { id },
+        data: {
+          status: ClubCreationRequestStatus.APPROVED,
+          reviewNote: body.note,
+          reviewedById: admin.id,
+          createdClubId: club.id,
+        },
+      });
+
+      await tx.notification.create({
+        data: {
+          userId: reqRow.requesterId,
+          type: NotificationType.CLUB_CREATION_APPROVED,
+          title: `Club approved: ${club.name}`,
+          body: `Your request to create "${club.name}" was approved! You are the club owner.`,
+          data: { clubId: club.id, requestId: id },
+        },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'APPROVE_CLUB_REQUEST',
+          targetType: 'CLUB_CREATION_REQUEST',
+          targetId: id,
+          before: { status: reqRow.status },
+          after: { status: updatedReq.status, createdClubId: club.id },
+        },
+        tx
+      );
+
+      return { request: updatedReq, club };
+    });
+
+    return reply.send({ success: true, data: result });
+  });
+
+  app.post('/club-requests/:id/reject', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+    const body = adminReviewClubRequestSchema.parse(request.body || {});
+
+    const reqRow = await prisma.clubCreationRequest.findUnique({ where: { id } });
+    if (!reqRow) {
+      return reply.status(404).send({ success: false, message: 'Club request not found' });
+    }
+    if (reqRow.status !== ClubCreationRequestStatus.PENDING) {
+      return reply.status(400).send({ success: false, message: 'Club request already reviewed' });
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.clubCreationRequest.update({
+        where: { id },
+        data: {
+          status: ClubCreationRequestStatus.REJECTED,
+          reviewNote: body.note,
+          reviewedById: admin.id,
+        },
+      });
+
+      await tx.notification.create({
+        data: {
+          userId: reqRow.requesterId,
+          type: NotificationType.CLUB_CREATION_REJECTED,
+          title: `Club request update`,
+          body: `Your request to create "${reqRow.name}" was declined.${body.note ? ` Note: ${body.note}` : ''}`,
+          data: { requestId: id },
+        },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'REJECT_CLUB_REQUEST',
+          targetType: 'CLUB_CREATION_REQUEST',
+          targetId: id,
+          before: { status: reqRow.status },
+          after: { status: next.status, note: body.note || null },
         },
         tx
       );

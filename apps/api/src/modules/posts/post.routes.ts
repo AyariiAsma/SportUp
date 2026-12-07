@@ -13,13 +13,17 @@ import {
   resolveSportByIdOrName,
   sportSlugFromActivityType,
 } from '../../lib/sportResolver';
+import {
+  buildPublicClubVisibilityCondition,
+  canViewPrivateClubContent,
+} from '../../lib/clubHelpers';
 
 export async function postRoutes(app: FastifyInstance) {
   // ─── Feed ──────────────────────────────────────────────
 
   app.get('/', async (request, reply) => {
     const query = postQuerySchema.parse(request.query);
-    const { page, limit, sportId, cursor } = query;
+    const { page, limit, sportId, clubId, cursor } = query;
 
     let currentUserId: string | null = null;
     try {
@@ -30,6 +34,8 @@ export async function postRoutes(app: FastifyInstance) {
     }
 
     const where: any = { isPublic: true };
+    if (clubId) where.clubId = clubId;
+    where.AND = [buildPublicClubVisibilityCondition(currentUserId)];
     if (sportId) {
       const resolvedSport = await resolveSportByIdOrName(prisma, sportId);
       where.sportId = resolvedSport ? resolvedSport.id : sportId;
@@ -161,6 +167,18 @@ export async function postRoutes(app: FastifyInstance) {
       });
     }
 
+    if (body.clubId) {
+      const clubMember = await prisma.clubMember.findUnique({
+        where: { clubId_userId: { clubId: body.clubId, userId: authorId } },
+      });
+      if (!clubMember || clubMember.status !== 'ACTIVE') {
+        return reply.status(403).send({
+          success: false,
+          message: 'Must be an active club member to post to this club',
+        });
+      }
+    }
+
     const post = await prisma.post.create({
       data: {
         authorId,
@@ -168,6 +186,7 @@ export async function postRoutes(app: FastifyInstance) {
         category: body.category,
         sportId: resolvedSport.id,
         eventId: finalEventId,
+        clubId: body.clubId || null,
         runSessionId: finalRunSessionId,
         tags: body.tags && body.tags.length > 0 ? {
           create: body.tags.map(userId => ({ userId }))
@@ -258,6 +277,11 @@ export async function postRoutes(app: FastifyInstance) {
 
   app.get('/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
+    let currentUserId: string | null = null;
+    try {
+      await request.jwtVerify();
+      currentUserId = (request.user as { id: string }).id;
+    } catch { /* Not authenticated */ }
 
     const post = await prisma.post.findUnique({
       where: { id },
@@ -265,6 +289,7 @@ export async function postRoutes(app: FastifyInstance) {
         author: {
           select: { id: true, name: true, username: true, avatar: true },
         },
+        club: { select: { id: true, name: true, slug: true, privacy: true, isPrivate: true } },
         media: true,
         tags: {
           include: {
@@ -277,6 +302,13 @@ export async function postRoutes(app: FastifyInstance) {
 
     if (!post) {
       return reply.status(404).send({ success: false, message: 'Post not found' });
+    }
+
+    if (post.club && !(await canViewPrivateClubContent(prisma, post.club, currentUserId))) {
+      return reply.status(403).send({
+        success: false,
+        message: 'Must be an active club member to view private club post',
+      });
     }
 
     return reply.send({

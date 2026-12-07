@@ -17,7 +17,7 @@ import { motivationRoutes } from './modules/motivation/motivation.routes';
 import { runRoutes } from './modules/runs/run.routes';
 import { segmentRoutes } from './modules/segments/segment.routes';
 import { analyticsRoutes } from './modules/analytics/analytics.routes';
-import { clubRoutes } from './modules/clubs/club.routes';
+import { clubRoutes, meClubsRoutes } from './modules/clubs/club.routes';
 import { challengeRoutes } from './modules/challenges/challenge.routes';
 import { privacyRoutes } from './modules/privacy/privacy.routes';
 import { kudosRoutes } from './modules/kudos/kudos.routes';
@@ -26,6 +26,7 @@ import { partnerRoutes } from './modules/partners/partner.routes';
 import { chatRoutes } from './modules/chat/chat.routes';
 import { pointsRoutes } from './modules/points/points.routes';
 import { adminRoutes } from './modules/admin/admin.routes';
+import { requireAdmin } from './lib/requireAdmin';
 import { autoMigrate } from './prisma/autoMigrate';
 import { getMailDiagnosticStatus } from './lib/mailer';
 
@@ -107,7 +108,7 @@ export async function buildServer() {
 
   // ─── Admin Sync DB ───────────────────────────────────
 
-  app.all('/api/v1/admin/sync-db', async (request, reply) => {
+  app.all('/api/v1/admin/sync-db', { preHandler: [requireAdmin] }, async (request, reply) => {
     try {
       await autoMigrate();
       return { success: true, message: 'Database schema synchronized and seeded successfully' };
@@ -172,6 +173,7 @@ export async function buildServer() {
   await app.register(segmentRoutes, { prefix: '/api/v1/segments' });
   await app.register(analyticsRoutes, { prefix: '/api/v1/analytics' });
   await app.register(clubRoutes, { prefix: '/api/v1/clubs' });
+  await app.register(meClubsRoutes, { prefix: '/api/v1/me' });
   await app.register(challengeRoutes, { prefix: '/api/v1/challenges' });
   await app.register(privacyRoutes, { prefix: '/api/v1/privacy' });
   await app.register(eventExtRoutes, { prefix: '/api/v1/events' });

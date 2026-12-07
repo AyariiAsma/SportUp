@@ -37,6 +37,14 @@ function getNotificationIcon(type: string): { icon: IoniconName; color: string }
       return { icon: 'person-add-outline', color: theme.colors.tertiary };
     case 'NEW_FOLLOWER_EVENT':
       return { icon: 'footsteps-outline', color: theme.colors.primary };
+    case 'CLUB_JOIN_REQUEST':
+    case 'CLUB_REQUEST_APPROVED':
+    case 'CLUB_REQUEST_REJECTED':
+    case 'CLUB_EVENT_CREATED':
+    case 'CLUB_ANNOUNCEMENT':
+    case 'CLUB_CREATION_APPROVED':
+    case 'CLUB_CREATION_REJECTED':
+      return { icon: 'people-circle-outline', color: theme.colors.primary };
     default:
       return { icon: 'notifications-outline', color: theme.colors.textMuted };
   }
@@ -114,6 +122,7 @@ export default function NotificationCenterScreen() {
           const conversationId = meta.conversationId;
           const activityId = meta.activityId || meta.runSessionId;
           const partnerRequestId = meta.partnerRequestId;
+          const clubId = meta.clubId;
           const eventId = meta.eventId;
           if (conversationId) {
             router.push(`/(app)/chat/${conversationId}` as any);
@@ -125,6 +134,8 @@ export default function NotificationCenterScreen() {
             router.push('/(app)/points' as any);
           } else if (eventId) {
             router.push(`/(app)/event/${eventId}` as any);
+          } else if (clubId) {
+            router.push(`/(app)/club/${clubId}` as any);
           }
         }}
         activeOpacity={0.8}

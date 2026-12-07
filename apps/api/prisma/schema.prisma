@@ -27,6 +27,8 @@ model Sport {
   preferredBy     UserPreferredSport[]
   partnerRequests PartnerRequest[]
   pointsTransactions PointsTransaction[]
+  clubs           Club[]
+  clubCreationRequests ClubCreationRequest[]
 
   @@map("sports")
 }
@@ -108,6 +110,8 @@ model User {
   privacyZones    PrivacyZone[]
   clubMemberships ClubMember[]
   clubPosts       ClubPost[]
+  createdClubs    Club[]             @relation("ClubCreator")
+  clubCreationRequests ClubCreationRequest[] @relation("ClubCreationRequester")
   userChallenges  UserChallenge[]
   userBadges      UserBadge[]
   finisherResults EventFinisherResult[]
@@ -174,6 +178,8 @@ model Event {
   recurrenceRule  String?
   seriesId        String?
   series          EventSeries?           @relation(fields: [seriesId], references: [id], onDelete: SetNull)
+  clubId          String?
+  club            Club?                  @relation(fields: [clubId], references: [id], onDelete: SetNull)
   checkinToken    String?                @unique
   waitlistSize    Int                    @default(0)
   finisherResults EventFinisherResult[]
@@ -184,6 +190,7 @@ model Event {
   updatedAt    DateTime           @updatedAt
 
   @@index([sportId])
+  @@index([clubId])
   @@index([status])
   @@index([startAt])
   @@index([city])
@@ -393,12 +400,15 @@ model Post {
   runSession   RunSession?  @relation(fields: [runSessionId], references: [id], onDelete: SetNull)
   eventId      String?
   event        Event?       @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  clubId       String?
+  club         Club?        @relation(fields: [clubId], references: [id], onDelete: SetNull)
   activityCardData Json?
   createdAt DateTime     @default(now())
   updatedAt DateTime     @updatedAt
 
   @@index([authorId])
   @@index([sportId])
+  @@index([clubId])
   @@index([sportId, createdAt])
   @@index([category])
   @@index([createdAt])
@@ -581,6 +591,13 @@ enum NotificationType {
   NEW_FOLLOWER_ACTIVITY
   NEW_MESSAGE
   POINTS_EARNED
+  CLUB_JOIN_REQUEST
+  CLUB_REQUEST_APPROVED
+  CLUB_REQUEST_REJECTED
+  CLUB_EVENT_CREATED
+  CLUB_ANNOUNCEMENT
+  CLUB_CREATION_APPROVED
+  CLUB_CREATION_REJECTED
 }
 
 // ─── FOOD RECOMMENDATIONS ────────────────────────────────
@@ -850,61 +867,130 @@ model PrivacyZone {
 
 // ─── CLUBS ───────────────────────────────────────────────
 
+enum ClubPrivacy {
+  OPEN
+  APPROVAL
+  INVITE_ONLY
+}
+
+enum ClubMemberStatus {
+  ACTIVE
+  PENDING
+  BANNED
+}
+
+enum ClubCreationRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 model Club {
   id          String            @id @default(cuid())
   name        String
+  slug        String            @unique
   description String?
   coverUrl    String?
   avatarUrl   String?
+  sportId     String?
+  sport       Sport?            @relation(fields: [sportId], references: [id], onDelete: SetNull)
   city        String?
+  region      String?
   country     String?
   sportType   SportActivityType @default(RUN)
+  privacy     ClubPrivacy       @default(OPEN)
   isPrivate   Boolean           @default(false)
+  createdById String?
+  createdBy   User?             @relation("ClubCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  memberCount Int               @default(0)
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
 
   members    ClubMember[]
   posts      ClubPost[]
   challenges Challenge[]
+  events     Event[]
+  feedPosts  Post[]
 
   @@index([sportType])
+  @@index([sportId, city])
   @@index([city])
+  @@index([privacy])
   @@map("clubs")
 }
 
 enum ClubRole {
   MEMBER
+  MODERATOR
   ADMIN
+  CLUB_ADMIN
   OWNER
 }
 
 model ClubMember {
-  id       String   @id @default(cuid())
-  clubId   String
-  club     Club     @relation(fields: [clubId], references: [id], onDelete: Cascade)
-  userId   String
-  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role     ClubRole @default(MEMBER)
-  joinedAt DateTime @default(now())
+  id        String           @id @default(cuid())
+  clubId    String
+  club      Club             @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      ClubRole         @default(MEMBER)
+  status    ClubMemberStatus @default(ACTIVE)
+  joinedAt  DateTime         @default(now())
+  updatedAt DateTime         @default(now()) @updatedAt
 
   @@unique([clubId, userId])
   @@index([userId])
+  @@index([clubId, status])
   @@map("club_members")
 }
 
 model ClubPost {
-  id        String   @id @default(cuid())
-  clubId    String
-  club      Club     @relation(fields: [clubId], references: [id], onDelete: Cascade)
-  authorId  String
-  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  content   String
-  mediaUrls String[] @default([])
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id             String   @id @default(cuid())
+  clubId         String
+  club           Club     @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  authorId       String
+  author         User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  content        String
+  mediaUrls      String[] @default([])
+  isAnnouncement Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   @@index([clubId])
   @@map("club_posts")
+}
+
+model ClubCreationRequest {
+  id            String                    @id @default(cuid())
+  requesterId   String
+  requester     User                      @relation("ClubCreationRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  name          String
+  description   String?
+  sportId       String?
+  sport         Sport?                    @relation(fields: [sportId], references: [id], onDelete: SetNull)
+  city          String?
+  region        String?
+  privacy       ClubPrivacy               @default(OPEN)
+  avatarUrl     String?
+  coverUrl      String?
+  status        ClubCreationRequestStatus @default(PENDING)
+  reviewNote    String?
+  reviewedById  String?
+  createdClubId String?
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
+
+  @@index([requesterId])
+  @@index([status])
+  @@map("club_creation_requests")
+}
+
+model AppSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@map("app_settings")
 }
 
 // ─── CHALLENGES & BADGES ─────────────────────────────────

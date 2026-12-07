@@ -11,6 +11,10 @@ import {
 } from '@sportup/shared';
 import { applyAttendanceDecision } from '../rank/rank.service';
 import { enqueueFollowerNotifications } from '../../lib/jobs';
+import {
+  buildPublicClubVisibilityCondition,
+  canViewPrivateClubContent,
+} from '../../lib/clubHelpers';
 
 // Helper: compute event status from current time
 function computeEventStatus(startAt: Date, endAt: Date | null, durationMin: number | null): string {
@@ -74,8 +78,16 @@ export async function eventRoutes(app: FastifyInstance) {
     const { page, limit, sortBy, lat, lng, radiusKm, ...filters } = query;
     const skip = (page - 1) * limit;
 
+    let currentUserId: string | null = null;
+    try {
+      await request.jwtVerify();
+      currentUserId = (request.user as { id: string }).id;
+    } catch { /* Not authenticated */ }
+
     const where: any = {};
     if (filters.sportId) where.sportId = filters.sportId;
+    if (filters.clubId) where.clubId = filters.clubId;
+    where.AND = [buildPublicClubVisibilityCondition(currentUserId)];
     if (filters.city || filters.region) {
       const locConditions = [];
       if (filters.city) {
@@ -196,6 +208,7 @@ export async function eventRoutes(app: FastifyInstance) {
       where: { id },
       include: {
         sport: true,
+        club: { select: { id: true, name: true, slug: true, privacy: true, isPrivate: true } },
         organizer: { select: { id: true, name: true, username: true, avatar: true } },
         route: true,
         participants: {
@@ -228,6 +241,13 @@ export async function eventRoutes(app: FastifyInstance) {
       return reply.status(404).send({ success: false, message: 'Event not found' });
     }
 
+    if (event.club && !(await canViewPrivateClubContent(prisma, event.club, currentUserId))) {
+      return reply.status(403).send({
+        success: false,
+        message: 'Must be an active club member to view private club events',
+      });
+    }
+
     return reply.send({ success: true, data: formatEvent(event, currentUserId) });
   });
 
@@ -249,6 +269,18 @@ export async function eventRoutes(app: FastifyInstance) {
     const sport = await prisma.sport.findUnique({ where: { id: targetSportId } });
     if (!sport) {
       return reply.status(400).send({ success: false, message: 'Invalid sport' });
+    }
+
+    if (body.clubId) {
+      const clubMember = await prisma.clubMember.findUnique({
+        where: { clubId_userId: { clubId: body.clubId, userId: organizerId } },
+      });
+      if (!clubMember || clubMember.status !== 'ACTIVE') {
+        return reply.status(403).send({
+          success: false,
+          message: 'Must be an active club member to link an event to this club',
+        });
+      }
     }
 
     const validatedMetadata = body.metadata

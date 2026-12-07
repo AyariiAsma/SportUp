@@ -174,6 +174,16 @@ export default function HomeScreen() {
               </View>
               <Text style={styles.quickBtnText}>Partners</Text>
             </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.quickBtn}
+              onPress={() => router.push('/(app)/club' as any)}
+              activeOpacity={0.85}
+            >
+              <View style={[styles.quickActionIcon, styles.quickActionIconSecondary]}>
+                <Ionicons name="shield-half-outline" size={18} color={theme.colors.secondary} />
+              </View>
+              <Text style={styles.quickBtnText}>Clubs</Text>
+            </TouchableOpacity>
           </View>
         </View>
 

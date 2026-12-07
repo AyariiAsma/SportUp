@@ -27,6 +27,7 @@ describe('Phase 3 & 4 Social, Clubs, Kudos & Check-in API Routes', () => {
         email: testEmail,
         name: 'Social Athlete',
         username: `social_${Date.now()}`,
+        role: 'SUPER_ADMIN',
       },
     });
     testUserId = user.id;

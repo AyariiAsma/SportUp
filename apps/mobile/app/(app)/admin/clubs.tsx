@@ -15,7 +15,7 @@ import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
-import { SportActivityType } from '@sportup/shared';
+import { ClubPrivacy, SportActivityType } from '@sportup/shared';
 import { theme } from '../../../src/theme';
 import { adminService } from '../../../src/services/admin.service';
 import { AppTextInput, FormScreen, StickyActionBar } from '../../../src/components/common';
@@ -30,10 +30,43 @@ export default function AdminClubsScreen() {
   const [description, setDescription] = useState('');
   const [city, setCity] = useState('');
   const [sportType, setSportType] = useState<SportActivityType>(SportActivityType.RUN);
-  const [isPrivate, setIsPrivate] = useState(false);
+  const [privacy, setPrivacy] = useState<ClubPrivacy>(ClubPrivacy.OPEN);
 
   const [assignModalClubId, setAssignModalClubId] = useState<string | null>(null);
   const [adminUserIdInput, setAdminUserIdInput] = useState('');
+
+  const { data: policyData, refetch: refetchPolicy } = useQuery({
+    queryKey: ['admin-club-policy'],
+    queryFn: () => adminService.getClubPolicy(),
+  });
+
+  const { data: clubRequests = [], refetch: refetchClubRequests } = useQuery({
+    queryKey: ['admin-club-requests'],
+    queryFn: () => adminService.listClubRequests('PENDING'),
+  });
+
+  const policyMutation = useMutation({
+    mutationFn: (policy: 'ADMIN_ONLY' | 'ANY_USER_WITH_APPROVAL') =>
+      adminService.updateClubPolicy(policy),
+    onSuccess: () => {
+      refetchPolicy();
+      Alert.alert('Policy Updated', 'Club creation policy updated.');
+    },
+  });
+
+  const approveReqMutation = useMutation({
+    mutationFn: (id: string) => adminService.approveClubRequest(id),
+    onSuccess: () => {
+      refetchClubRequests();
+      qc.invalidateQueries({ queryKey: ['admin-clubs'] });
+      qc.invalidateQueries({ queryKey: ['clubs'] });
+    },
+  });
+
+  const rejectReqMutation = useMutation({
+    mutationFn: (id: string) => adminService.rejectClubRequest(id, 'Declined by administrator'),
+    onSuccess: () => refetchClubRequests(),
+  });
 
   const { data, isLoading, isRefetching, refetch } = useQuery({
     queryKey: ['admin-clubs', search],
@@ -47,7 +80,8 @@ export default function AdminClubsScreen() {
         description: description.trim() || undefined,
         city: city.trim() || undefined,
         sportType,
-        isPrivate,
+        privacy,
+        isPrivate: privacy !== ClubPrivacy.OPEN,
       };
       return editingClubId
         ? adminService.updateClub(editingClubId, payload)
@@ -93,7 +127,7 @@ export default function AdminClubsScreen() {
     setDescription('');
     setCity('');
     setSportType(SportActivityType.RUN);
-    setIsPrivate(false);
+    setPrivacy(ClubPrivacy.OPEN);
     setModalOpen(true);
   };
 
@@ -103,7 +137,7 @@ export default function AdminClubsScreen() {
     setDescription(club.description || '');
     setCity(club.city || '');
     setSportType(club.sportType || SportActivityType.RUN);
-    setIsPrivate(Boolean(club.isPrivate));
+    setPrivacy(club.privacy || (club.isPrivate ? ClubPrivacy.APPROVAL : ClubPrivacy.OPEN));
     setModalOpen(true);
   };
 
@@ -139,8 +173,69 @@ export default function AdminClubsScreen() {
           data={clubs}
           keyExtractor={(item: any) => item.id}
           refreshing={isRefetching}
-          onRefresh={refetch}
+          onRefresh={() => {
+            refetch();
+            refetchPolicy();
+            refetchClubRequests();
+          }}
           contentContainerStyle={styles.list}
+          ListHeaderComponent={
+            <View style={{ gap: 10, marginBottom: 6 }}>
+              <View style={styles.card}>
+                <Text style={styles.fieldLabel}>Club Creation Policy</Text>
+                <View style={styles.chipRow}>
+                  {(['ADMIN_ONLY', 'ANY_USER_WITH_APPROVAL'] as const).map((pol) => (
+                    <TouchableOpacity
+                      key={pol}
+                      style={[
+                        styles.chip,
+                        policyData?.clubCreationPolicy === pol && styles.chipActive,
+                      ]}
+                      onPress={() => policyMutation.mutate(pol)}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          policyData?.clubCreationPolicy === pol && styles.chipTextActive,
+                        ]}
+                      >
+                        {pol === 'ADMIN_ONLY' ? 'Admin Only' : 'Users Request Approval'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+              {clubRequests.length > 0 && (
+                <View style={styles.card}>
+                  <Text style={styles.fieldLabel}>
+                    Pending Club Requests ({clubRequests.length})
+                  </Text>
+                  {clubRequests.map((req: any) => (
+                    <View key={req.id} style={{ gap: 4, paddingVertical: 6 }}>
+                      <Text style={styles.clubName}>{req.name}</Text>
+                      <Text style={styles.metaText}>
+                        by @{req.requester?.username} · {req.city || 'No city'} · {req.privacy}
+                      </Text>
+                      <View style={styles.actionsRow}>
+                        <TouchableOpacity
+                          style={[styles.btn, { backgroundColor: theme.colors.success }]}
+                          onPress={() => approveReqMutation.mutate(req.id)}
+                        >
+                          <Text style={styles.btnText}>Approve</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.btn, styles.dangerBtn]}
+                          onPress={() => rejectReqMutation.mutate(req.id)}
+                        >
+                          <Text style={styles.dangerText}>Reject</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          }
           renderItem={({ item }: { item: any }) => (
             <View style={styles.card}>
               <Text style={styles.clubName}>{item.name}</Text>
@@ -259,9 +354,17 @@ export default function AdminClubsScreen() {
                 </TouchableOpacity>
               ))}
             </View>
-            <View style={styles.switchRow}>
-              <Text style={styles.btnText}>Private Club</Text>
-              <Switch value={isPrivate} onValueChange={setIsPrivate} trackColor={{ true: theme.colors.primary }} />
+            <Text style={styles.fieldLabel}>Privacy Mode</Text>
+            <View style={styles.chipRow}>
+              {[ClubPrivacy.OPEN, ClubPrivacy.APPROVAL, ClubPrivacy.INVITE_ONLY].map((pv) => (
+                <TouchableOpacity
+                  key={pv}
+                  style={[styles.chip, privacy === pv && styles.chipActive]}
+                  onPress={() => setPrivacy(pv)}
+                >
+                  <Text style={[styles.chipText, privacy === pv && styles.chipTextActive]}>{pv}</Text>
+                </TouchableOpacity>
+              ))}
             </View>
           </FormScreen>
         </KeyboardProvider>

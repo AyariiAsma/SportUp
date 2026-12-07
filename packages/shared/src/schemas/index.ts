@@ -94,6 +94,7 @@ export const createEventSchema = z.object({
   title: z.string().min(3, 'Title must be at least 3 characters').max(200),
   description: z.string().min(10, 'Description must be at least 10 characters').max(5000),
   sportId: z.string().optional(),
+  clubId: z.string().optional(),
   difficulty: z.nativeEnum(Difficulty).optional(),
   maxParticipants: z.number().int().min(2).max(10000).optional(),
   distanceKm: z.number().min(0).max(1000).optional(), // running distance in km
@@ -138,6 +139,7 @@ export const createRouteSchema = z.object({
 
 export const eventQuerySchema = z.object({
   sportId: z.string().optional(),
+  clubId: z.string().optional(),
   city: z.string().optional(),
   region: z.string().optional(),
   difficulty: z.nativeEnum(Difficulty).optional(),
@@ -159,6 +161,7 @@ export const createPostSchema = z
     category: z.nativeEnum(PostCategory).default(PostCategory.GENERAL),
     sportId: z.string().trim().min(1, 'Sport category is required').optional(),
     eventId: z.string().optional(),
+    clubId: z.string().optional(),
     runSessionId: z.string().optional(),
     activityId: z.string().optional(),
     mediaIds: z.array(z.string()).max(10).optional(),
@@ -176,6 +179,7 @@ export const createPostSchema = z
 
 export const postQuerySchema = z.object({
   sportId: z.string().optional(),
+  clubId: z.string().optional(),
   cursor: z.string().optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),

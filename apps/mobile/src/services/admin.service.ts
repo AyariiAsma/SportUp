@@ -115,6 +115,31 @@ export const adminService = {
     return res.data.data;
   },
 
+  async getClubPolicy() {
+    const res = await api.get('/admin/club-policy');
+    return res.data.data as { clubCreationPolicy: 'ADMIN_ONLY' | 'ANY_USER_WITH_APPROVAL' };
+  },
+
+  async updateClubPolicy(clubCreationPolicy: 'ADMIN_ONLY' | 'ANY_USER_WITH_APPROVAL') {
+    const res = await api.patch('/admin/club-policy', { clubCreationPolicy });
+    return res.data.data;
+  },
+
+  async listClubRequests(status?: string) {
+    const res = await api.get('/admin/club-requests', { params: status ? { status } : undefined });
+    return res.data.data as any[];
+  },
+
+  async approveClubRequest(id: string, note?: string) {
+    const res = await api.post(`/admin/club-requests/${id}/approve`, { note });
+    return res.data.data;
+  },
+
+  async rejectClubRequest(id: string, note?: string) {
+    const res = await api.post(`/admin/club-requests/${id}/reject`, { note });
+    return res.data.data;
+  },
+
   async listSports() {
     const res = await api.get('/admin/sports');
     return res.data.data;
