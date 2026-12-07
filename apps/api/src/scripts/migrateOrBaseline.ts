@@ -39,6 +39,18 @@ export async function ensureLegacySchemaBaselined(db: PrismaClient): Promise<voi
       `SELECT COUNT(*)::int AS cnt FROM "_prisma_migrations";`
     );
     appliedCount = countRow?.cnt ?? 0;
+
+    // Recover any partially failed migration attempts (e.g. P3009 after P3018) so fixed SQL retries cleanly.
+    const failedRows = await db.$queryRawUnsafe<Array<{ migration_name: string }>>(
+      `SELECT "migration_name" FROM "_prisma_migrations" WHERE "finished_at" IS NULL AND "rolled_back_at" IS NULL ORDER BY "started_at" ASC;`
+    );
+    for (const row of failedRows) {
+      console.log(`🛠️ Rolling back failed migration record so Prisma retries cleanly: ${row.migration_name}`);
+      execSync(`npx prisma migrate resolve --rolled-back "${row.migration_name}" --schema="${schemaPath}"`, {
+        stdio: 'inherit',
+        env: process.env,
+      });
+    }
   }
 
   if (appliedCount > 0) {

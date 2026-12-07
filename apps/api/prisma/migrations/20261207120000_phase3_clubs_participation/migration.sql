@@ -128,6 +128,8 @@ CREATE TABLE IF NOT EXISTS "app_settings" (
   CONSTRAINT "app_settings_pkey" PRIMARY KEY ("key")
 );
 
-INSERT INTO "app_settings" ("key", "value")
-VALUES ('clubCreationPolicy', '"ADMIN_ONLY"'::jsonb)
+ALTER TABLE "app_settings" ALTER COLUMN "updatedAt" SET DEFAULT CURRENT_TIMESTAMP;
+
+INSERT INTO "app_settings" ("key", "value", "updatedAt")
+VALUES ('clubCreationPolicy', '"ADMIN_ONLY"'::jsonb, CURRENT_TIMESTAMP)
 ON CONFLICT ("key") DO NOTHING;
