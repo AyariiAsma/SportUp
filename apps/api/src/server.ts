@@ -95,7 +95,18 @@ export async function buildServer() {
 
   // ─── Health Check ────────────────────────────────────
 
-  app.get('/api/v1/health', async () => {
+  app.get('/api/v1/health', async (_request, reply) => {
+    if (!startupReady) {
+      return reply.status(503).send({
+        success: false,
+        data: {
+          status: startupError ? 'error' : 'migrating',
+          error: startupError || undefined,
+          timestamp: new Date().toISOString(),
+          version: '1.0.2',
+        },
+      });
+    }
     return {
       success: true,
       data: {
@@ -189,9 +200,13 @@ export async function buildServer() {
 
 // ─── Start Server ────────────────────────────────────────
 
+let startupReady = true;
+let startupError: string | null = null;
+
 async function start() {
+  startupReady = false;
+  startupError = null;
   try {
-    await autoMigrate();
     const app = await buildServer();
 
     const mailDiag = getMailDiagnosticStatus();
@@ -199,10 +214,15 @@ async function start() {
       `📧 MAIL provider configured: ${mailDiag.configured ? 'yes' : 'no'} (mode=${mailDiag.mode}, from=${mailDiag.from}, sandboxSender=${mailDiag.sandboxSender})`
     );
 
+    // Bind port immediately so Render port scan succeeds within <1s while migrations finish.
     await app.listen({ port: PORT, host: HOST });
-    console.log(`\n🏃 SportUp API running at http://${HOST}:${PORT}`);
-    console.log(`📋 Health check: http://localhost:${PORT}/api/v1/health\n`);
-  } catch (err) {
+    console.log(`\n🏃 SportUp API listening at http://${HOST}:${PORT}`);
+
+    await autoMigrate();
+    startupReady = true;
+    console.log(`📋 Health check ready: http://localhost:${PORT}/api/v1/health\n`);
+  } catch (err: any) {
+    startupError = err?.message || 'Startup failed';
     console.error('❌ Failed to start server:', err);
     process.exit(1);
   }

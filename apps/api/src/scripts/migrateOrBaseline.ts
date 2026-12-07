@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import path from 'path';
 import { PrismaClient } from '@prisma/client';
 
@@ -18,6 +18,10 @@ const LEGACY_BASELINE_MIGRATIONS = [
   '20261126122801_phase4_feed_mentions_notifications',
   '20261126123514_phase5_messaging',
 ];
+
+export function resolvePrismaCliJs(): string {
+  return require.resolve('prisma/build/index.js');
+}
 
 export async function ensureLegacySchemaBaselined(db: PrismaClient): Promise<void> {
   const schemaPath = path.resolve(__dirname, '../../prisma/schema.prisma');
@@ -40,16 +44,15 @@ export async function ensureLegacySchemaBaselined(db: PrismaClient): Promise<voi
     );
     appliedCount = countRow?.cnt ?? 0;
 
-    // Recover any partially failed migration attempts (e.g. P3009 after P3018) so fixed SQL retries cleanly.
-    const failedRows = await db.$queryRawUnsafe<Array<{ migration_name: string }>>(
-      `SELECT "migration_name" FROM "_prisma_migrations" WHERE "finished_at" IS NULL AND "rolled_back_at" IS NULL ORDER BY "started_at" ASC;`
+    // Clear any failed unfinished migration rows immediately in SQL (~1ms, avoids npx timeout)
+    const cleared = await db.$executeRawUnsafe(
+      `UPDATE "_prisma_migrations"
+       SET "rolled_back_at" = CURRENT_TIMESTAMP,
+           "logs" = COALESCE("logs", '') || E'\nMarked rolled-back cleanly for idempotent retry.'
+       WHERE "finished_at" IS NULL AND "rolled_back_at" IS NULL;`
     );
-    for (const row of failedRows) {
-      console.log(`🛠️ Rolling back failed migration record so Prisma retries cleanly: ${row.migration_name}`);
-      execSync(`npx prisma migrate resolve --rolled-back "${row.migration_name}" --schema="${schemaPath}"`, {
-        stdio: 'inherit',
-        env: process.env,
-      });
+    if (cleared > 0) {
+      console.log(`🛠️ Cleared ${cleared} unfinished migration row(s) for clean retry.`);
     }
   }
 
@@ -62,12 +65,17 @@ export async function ensureLegacySchemaBaselined(db: PrismaClient): Promise<voi
     '🛠️ Existing non-empty DB detected without _prisma_migrations (P3005 recovery). Marking 10 legacy baseline migrations as applied...'
   );
 
+  const prismaCli = resolvePrismaCliJs();
   for (const migrationName of LEGACY_BASELINE_MIGRATIONS) {
     console.log(`  ↳ Resolving baseline migration: ${migrationName}`);
-    execSync(`npx prisma migrate resolve --applied "${migrationName}" --schema="${schemaPath}"`, {
-      stdio: 'inherit',
-      env: process.env,
-    });
+    execFileSync(
+      process.execPath,
+      [prismaCli, 'migrate', 'resolve', '--applied', migrationName, `--schema=${schemaPath}`],
+      {
+        stdio: 'inherit',
+        env: process.env,
+      }
+    );
   }
 }
 
