@@ -103,7 +103,13 @@ export enum ClubMemberStatus {
   BANNED = 'BANNED',
 }
 
+export enum ClubType {
+  SPORT_COMMUNITY = 'SPORT_COMMUNITY',
+  LOCAL_CLUB = 'LOCAL_CLUB',
+}
+
 export enum ClubCreationPolicy {
+  LOCAL_CLUBS_OPEN = 'LOCAL_CLUBS_OPEN',
   ADMIN_ONLY = 'ADMIN_ONLY',
   ANY_USER_WITH_APPROVAL = 'ANY_USER_WITH_APPROVAL',
 }

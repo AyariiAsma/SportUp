@@ -66,6 +66,7 @@ export const syncActivitySchema = z.object({
   isManual: z.boolean().default(false),
   sourceDevice: z.string().max(100).default('SportUp Mobile'),
   notes: z.string().max(2000).nullable().optional(),
+  hideMap: z.boolean().default(false),
   metadata: z.record(z.unknown()).optional(),
 });
 
@@ -100,6 +101,7 @@ export const updateActivitySchema = z.object({
   title: z.string().min(1).max(200).optional(),
   notes: z.string().max(2000).nullable().optional(),
   visibility: z.nativeEnum(ActivityVisibility).optional(),
+  hideMap: z.boolean().optional(),
   sportId: z.string().optional(),
   distanceKm: z.number().min(0).optional(),
   durationSec: z.number().int().min(0).optional(),

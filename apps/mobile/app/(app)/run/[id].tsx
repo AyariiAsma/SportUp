@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -8,15 +8,23 @@ import {
   ActivityIndicator,
   Alert,
   Dimensions,
+  Modal,
+  Share,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
+import ViewShot from 'react-native-view-shot';
+import { File, Paths } from 'expo-file-system';
 import MapView, { Polyline, Marker } from '../../../src/components/common/MapView';
 import { theme } from '../../../src/theme';
 import { activityService } from '../../../src/services/activity.service';
+import { eventExtService } from '../../../src/services/eventExt.service';
 import { pointsService } from '../../../src/services/points.service';
 import { PointsBreakdownCard } from '../../../src/components/common/PointsBreakdownCard';
+import { ActivityCharts } from '../../../src/components/common/ActivityCharts';
+import { ActivityShareCard } from '../../../src/components/common/ActivityShareCard';
+import { StickyActionBar } from '../../../src/components/common/StickyActionBar';
 import {
   SportActivityType,
   ActivitySplit,
@@ -31,13 +39,40 @@ const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 export default function ActivityDetailScreen() {
   const router = useRouter();
+  const qc = useQueryClient();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [selectedPointIndex, setSelectedPointIndex] = useState<number | null>(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [sharingBusy, setSharingBusy] = useState(false);
+  const storyCardRef = useRef<any>(null);
 
   const { data: activity, isLoading, isError, refetch } = useQuery({
     queryKey: ['activity-detail', id],
     queryFn: () => activityService.getActivityDetails(id!),
     enabled: Boolean(id),
+  });
+
+  const kudosMutation = useMutation({
+    mutationFn: () => eventExtService.toggleKudos(id!),
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: ['activity-detail', id] });
+      const prev = qc.getQueryData<any>(['activity-detail', id]);
+      if (prev) {
+        const wasKudos = Boolean(prev.hasKudos);
+        qc.setQueryData(['activity-detail', id], {
+          ...prev,
+          hasKudos: !wasKudos,
+          kudosCount: Math.max(0, (prev.kudosCount ?? prev.kudos?.length ?? 0) + (wasKudos ? -1 : 1)),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) qc.setQueryData(['activity-detail', id], ctx.prev);
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['activity-detail', id] });
+    },
   });
 
   const { data: pointsBreakdown } = useQuery({
@@ -62,19 +97,49 @@ export default function ActivityDetailScreen() {
     return `${min}:${sec.toString().padStart(2, '0')}`;
   };
 
+  const handleShareStoryCard = async () => {
+    if (!activity) return;
+    setSharingBusy(true);
+    try {
+      if (storyCardRef.current?.capture) {
+        const uri = await storyCardRef.current.capture();
+        const isAvailable = await Sharing.isAvailableAsync();
+        if (isAvailable) {
+          await Sharing.shareAsync(uri, {
+            mimeType: 'image/png',
+            dialogTitle: `Share ${activity.title}`,
+            UTI: 'public.png',
+          });
+          setShareModalOpen(false);
+          return;
+        }
+      }
+      await Share.share({
+        message: `${activity.title} — ${activity.distanceKm.toFixed(2)} km on SportUp!`,
+      });
+      setShareModalOpen(false);
+    } catch {
+      Alert.alert('Share Error', 'Could not capture share card.');
+    } finally {
+      setSharingBusy(false);
+    }
+  };
+
   const handleExportGpx = async () => {
     if (!activity) return;
     try {
       const gpxXml = await activityService.getGpxData(activity.id);
       const isAvailable = await Sharing.isAvailableAsync();
       if (!isAvailable) {
-        Alert.alert('GPX Generated', 'GPX data successfully generated.');
+        Alert.alert('GPX Generated', `GPX ready (${(gpxXml.length / 1024).toFixed(1)} KB).`);
         return;
       }
-      Alert.alert(
-        'GPX Exported',
-        `Successfully generated GPX (${(gpxXml.length / 1024).toFixed(1)} KB)`
-      );
+      const gpxFile = new File(Paths.cache, `sportup-${activity.id}.gpx`);
+      gpxFile.write(gpxXml);
+      await Sharing.shareAsync(gpxFile.uri, {
+        mimeType: 'application/gpx+xml',
+        dialogTitle: `Export ${activity.title} GPX`,
+      });
     } catch {
       Alert.alert('Export Error', 'Failed to export GPX.');
     }
@@ -121,7 +186,7 @@ export default function ActivityDetailScreen() {
           <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle} numberOfLines={1}>{activity.title}</Text>
-        <TouchableOpacity onPress={handleExportGpx} style={styles.iconBtn}>
+        <TouchableOpacity onPress={() => setShareModalOpen(true)} style={styles.iconBtn}>
           <Ionicons name="share-outline" size={24} color={theme.colors.primary} />
         </TouchableOpacity>
       </View>
@@ -235,7 +300,36 @@ export default function ActivityDetailScreen() {
               <Text style={styles.notesText}>{activity.notes}</Text>
             </View>
           )}
+
+          {/* One-Tap Kudos */}
+          <TouchableOpacity
+            style={[styles.kudosBtn, activity.hasKudos && styles.kudosBtnActive]}
+            onPress={() => kudosMutation.mutate()}
+            disabled={kudosMutation.isPending}
+            activeOpacity={0.8}
+          >
+            <Ionicons
+              name={activity.hasKudos ? 'flame' : 'flame-outline'}
+              size={18}
+              color={activity.hasKudos ? '#fff' : theme.colors.primary}
+            />
+            <Text style={[styles.kudosBtnText, activity.hasKudos && styles.kudosBtnTextActive]}>
+              {activity.hasKudos ? 'Kudos Given' : 'Give Kudos'} · {activity.kudosCount ?? activity.kudos?.length ?? 0}
+            </Text>
+          </TouchableOpacity>
         </View>
+
+        {/* Interactive Pace & Elevation Charts (synced with map marker) */}
+        {routePoints.length >= 2 && (
+          <View style={styles.sectionContainer}>
+            <ActivityCharts
+              routePoints={routePoints}
+              isRide={isRide}
+              selectedPointIndex={selectedPointIndex}
+              onSelectPointIndex={setSelectedPointIndex}
+            />
+          </View>
+        )}
 
         {/* Points Breakdown Card */}
         {pointsBreakdown && (
@@ -289,6 +383,59 @@ export default function ActivityDetailScreen() {
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      {/* Instagram-Story Share Card & GPX Export Modal */}
+      <Modal
+        visible={shareModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShareModalOpen(false)}
+      >
+        <View style={styles.shareModalOverlay}>
+          <View style={styles.shareModalSheet}>
+            <View style={styles.shareModalHeader}>
+              <Text style={styles.shareModalTitle}>Share Workout</Text>
+              <TouchableOpacity onPress={() => setShareModalOpen(false)}>
+                <Ionicons name="close" size={22} color={theme.colors.text} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ alignItems: 'center', marginVertical: 8 }}>
+              <ViewShot ref={storyCardRef} options={{ format: 'png', quality: 0.95 }}>
+                <ActivityShareCard
+                  title={activity.title}
+                  sportType={activity.sportType}
+                  athleteName={activity.user?.name}
+                  distanceKm={activity.distanceKm}
+                  durationSec={activity.movingDurationSec || activity.durationSec}
+                  avgPaceSec={activity.avgPaceSec}
+                  avgSpeedKmh={activity.avgSpeedKmh}
+                  elevationGainM={activity.elevationGainM || 0}
+                  pointsAwarded={pointsBreakdown?.totalPoints ?? 0}
+                  prCount={prs.length}
+                  startTime={activity.startTime}
+                  routePoints={routePoints}
+                />
+              </ViewShot>
+            </View>
+
+            <StickyActionBar
+              includeSafeAreaBottom={false}
+              secondaryButton={{
+                title: 'Export GPX',
+                variant: 'outline',
+                onPress: handleExportGpx,
+              }}
+              primaryButton={{
+                title: 'Share Story Card',
+                isLoading: sharingBusy,
+                disabled: sharingBusy,
+                onPress: handleShareStoryCard,
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -534,5 +681,53 @@ const styles = StyleSheet.create({
   splitElev: {
     color: theme.colors.textMuted,
     fontSize: 13,
+  },
+  kudosBtn: {
+    marginTop: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: theme.colors.primary,
+    backgroundColor: 'rgba(255, 90, 54, 0.08)',
+  },
+  kudosBtnActive: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
+  kudosBtnText: {
+    color: theme.colors.primary,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  kudosBtnTextActive: {
+    color: '#FFFFFF',
+  },
+  shareModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.78)',
+    justifyContent: 'flex-end',
+  },
+  shareModalSheet: {
+    backgroundColor: theme.colors.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingTop: 16,
+    paddingHorizontal: 16,
+    paddingBottom: 20,
+  },
+  shareModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  shareModalTitle: {
+    color: theme.colors.text,
+    fontSize: 17,
+    fontWeight: '800',
   },
 });

@@ -15,11 +15,12 @@ export async function partnerRoutes(app: FastifyInstance) {
   // ─── Browse Partner Requests (Paginated + Nearby + Filters) ──
   app.get('/', async (request, reply) => {
     const query = partnerQuerySchema.parse(request.query);
-    const { page, limit, sportId, level, status, lat, lng, radiusKm } = query;
+    const { page, limit, sportId, clubId, level, status, lat, lng, radiusKm } = query;
     const skip = (page - 1) * limit;
 
     const where: any = {};
     if (sportId) where.sportId = sportId;
+    if (clubId) where.clubId = clubId;
     if (level) where.level = level;
     if (status) {
       where.status = status;
@@ -44,6 +45,7 @@ export async function partnerRoutes(app: FastifyInstance) {
             },
           },
           sport: true,
+          club: { select: { id: true, name: true, slug: true } },
           _count: { select: { joinRequests: true } },
         },
       }),
@@ -121,6 +123,7 @@ export async function partnerRoutes(app: FastifyInstance) {
           select: { id: true, name: true, username: true, avatar: true, runningLevel: true },
         },
         sport: true,
+        club: { select: { id: true, name: true, slug: true } },
       },
     });
 
@@ -212,10 +215,21 @@ export async function partnerRoutes(app: FastifyInstance) {
       return reply.status(400).send({ success: false, message: 'Invalid sport' });
     }
 
+    if (body.clubId) {
+      const clubExists = await prisma.club.findUnique({
+        where: { id: body.clubId },
+        select: { id: true },
+      });
+      if (!clubExists) {
+        return reply.status(404).send({ success: false, message: 'Club not found' });
+      }
+    }
+
     const created = await prisma.partnerRequest.create({
       data: {
         authorId,
         sportId: sport.id,
+        clubId: body.clubId ?? null,
         title: body.title,
         description: body.description,
         scheduledAt: new Date(body.scheduledAt),
@@ -232,6 +246,7 @@ export async function partnerRoutes(app: FastifyInstance) {
           select: { id: true, name: true, username: true, avatar: true, runningLevel: true },
         },
         sport: true,
+        club: { select: { id: true, name: true, slug: true } },
       },
     });
 

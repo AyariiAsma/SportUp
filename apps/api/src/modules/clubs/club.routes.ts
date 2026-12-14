@@ -4,6 +4,7 @@ import {
   ClubMemberStatus,
   ClubPrivacy,
   ClubRole,
+  ClubType,
   NotificationType,
   SportActivityType,
   UserRole,
@@ -11,6 +12,7 @@ import {
 import {
   banClubMemberSchema,
   clubQuerySchema,
+  clubSuggestionQuerySchema,
   createClubEventSchema,
   createClubPostSchema,
   createClubRequestSchema,
@@ -64,6 +66,7 @@ async function listClubsHandler(request: any, reply: any) {
   const query = clubQuerySchema.parse(request.query);
 
   const where: any = {};
+  if (query.type) where.type = query.type as ClubType;
   if (query.sportId) {
     const resolvedSport = await resolveSportByIdOrName(prisma, query.sportId);
     where.sportId = resolvedSport ? resolvedSport.id : query.sportId;
@@ -118,6 +121,8 @@ async function listClubsHandler(request: any, reply: any) {
       id: c.id,
       name: c.name,
       slug: c.slug,
+      type: c.type,
+      isOfficial: c.isOfficial,
       description: c.description,
       coverUrl: c.coverUrl,
       avatarUrl: c.avatarUrl,
@@ -182,6 +187,8 @@ async function listMyClubsHandler(request: any, reply: any) {
     id: m.club.id,
     name: m.club.name,
     slug: m.club.slug,
+    type: m.club.type,
+    isOfficial: m.club.isOfficial,
     description: m.club.description,
     coverUrl: m.club.coverUrl,
     avatarUrl: m.club.avatarUrl,
@@ -224,6 +231,38 @@ export const clubRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
 
   // GET /clubs/me - alias for /me/clubs
   fastify.get('/me', listMyClubsHandler);
+
+  // GET /clubs/suggest - suggests "{Sport} · {City}" when no local club exists there
+  fastify.get('/suggest', async (request, reply) => {
+    await getCallerIdentity(request);
+    const query = clubSuggestionQuerySchema.parse(request.query);
+    const sport = await resolveSportByIdOrName(prisma, query.sportId);
+    if (!sport) {
+      return reply.status(400).send({ success: false, message: 'Invalid sport selected' });
+    }
+
+    const existingClubs = await prisma.club.findMany({
+      where: {
+        sportId: sport.id,
+        type: ClubType.LOCAL_CLUB,
+        city: { equals: query.city, mode: 'insensitive' },
+      },
+      select: { id: true, name: true, slug: true, memberCount: true },
+      take: 5,
+    });
+
+    return reply.send({
+      success: true,
+      data: {
+        exists: existingClubs.length > 0,
+        existingCount: existingClubs.length,
+        existingClubs,
+        suggestedName: `${sport.label} · ${query.city}`,
+        sport: { id: sport.id, name: sport.name, label: sport.label },
+        city: query.city,
+      },
+    });
+  });
 
   // POST /clubs/requests - user requests a new club for admin approval
   fastify.post('/requests', async (request, reply) => {
@@ -272,97 +311,161 @@ export const clubRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
     return reply.send({ success: true, data: requests });
   });
 
-  // POST /clubs - create a club (enforces clubCreationPolicy)
-  fastify.post('/', async (request, reply) => {
-    const caller = await getCallerIdentity(request);
-    const body = createClubSchema.parse(request.body);
-    const policy = await getClubCreationPolicy(prisma);
-
-    if (caller.role !== UserRole.SUPER_ADMIN) {
-      if (policy === 'ADMIN_ONLY') {
-        return reply.status(403).send({
-          success: false,
-          message: 'Only app administrators can create clubs. Submit a club request instead.',
-        });
-      }
-
-      // ANY_USER_WITH_APPROVAL creates a pending club creation request for admin approval
-      let reqSportId: string | null = null;
-      if (body.sportId) {
-        const s = await resolveSportByIdOrName(prisma, body.sportId);
-        reqSportId = s?.id || null;
-      }
-      const { privacy } = normalizeClubPrivacy({ privacy: body.privacy, isPrivate: body.isPrivate });
-      const pendingReq = await prisma.clubCreationRequest.create({
-        data: {
-          requesterId: caller.id,
-          name: body.name,
-          description: body.description,
-          sportId: reqSportId,
-          city: body.city,
-          region: body.region,
-          privacy,
-          avatarUrl: body.avatarUrl,
-          coverUrl: body.coverUrl,
+  // POST /clubs - create a local club (or sport community for SUPER_ADMIN)
+  fastify.post(
+    '/',
+    {
+      config: {
+        rateLimit: {
+          max: process.env.NODE_ENV === 'test' ? 50 : 10,
+          timeWindow: '1 hour',
         },
-      });
-      return reply.status(202).send({
-        success: true,
-        requiresApproval: true,
-        data: pendingReq,
-        message: 'Club submitted for administrator approval.',
-      });
-    }
+      },
+    },
+    async (request, reply) => {
+      const caller = await getCallerIdentity(request);
+      const body = createClubSchema.parse(request.body);
+      const policy = await getClubCreationPolicy(prisma);
 
-    const sportSlug = body.sportId || sportSlugFromActivityType(body.sportType);
-    const resolvedSport = await resolveSportByIdOrName(prisma, sportSlug);
-    const { privacy, isPrivate } = normalizeClubPrivacy({
-      privacy: body.privacy,
-      isPrivate: body.isPrivate,
-    });
-    const slug = await generateUniqueClubSlug(prisma, body.name, body.slug);
+      if (caller.role !== UserRole.SUPER_ADMIN) {
+        if (body.type === ClubType.SPORT_COMMUNITY) {
+          return reply.status(403).send({
+            success: false,
+            message: 'Official sport communities can only be created by administrators.',
+          });
+        }
 
-    const club = await prisma.club.create({
-      data: {
-        name: body.name,
-        slug,
-        description: body.description,
-        coverUrl: body.coverUrl,
-        avatarUrl: body.avatarUrl,
-        sportId: resolvedSport?.id || null,
-        city: body.city,
-        region: body.region,
-        country: body.country,
-        sportType: body.sportType as SportActivityType,
-        privacy,
-        isPrivate,
-        createdById: caller.id,
-        memberCount: 1,
-        members: {
-          create: {
-            userId: caller.id,
-            role: ClubRole.OWNER,
-            status: ClubMemberStatus.ACTIVE,
+        if (policy === 'ADMIN_ONLY') {
+          return reply.status(403).send({
+            success: false,
+            message: 'Only app administrators can create clubs. Submit a club request instead.',
+          });
+        }
+
+        if (policy === 'ANY_USER_WITH_APPROVAL') {
+          let reqSportId: string | null = null;
+          if (body.sportId) {
+            const s = await resolveSportByIdOrName(prisma, body.sportId);
+            reqSportId = s?.id || null;
+          }
+          const { privacy } = normalizeClubPrivacy({ privacy: body.privacy, isPrivate: body.isPrivate });
+          const pendingReq = await prisma.clubCreationRequest.create({
+            data: {
+              requesterId: caller.id,
+              name: body.name,
+              description: body.description,
+              sportId: reqSportId,
+              city: body.city,
+              region: body.region,
+              privacy,
+              avatarUrl: body.avatarUrl,
+              coverUrl: body.coverUrl,
+            },
+          });
+          return reply.status(202).send({
+            success: true,
+            requiresApproval: true,
+            data: pendingReq,
+            message: 'Club submitted for administrator approval.',
+          });
+        }
+
+        // LOCAL_CLUBS_OPEN default: any user may create up to 3 local clubs (sport + city required)
+        if (!body.sportId || !body.city?.trim()) {
+          return reply.status(400).send({
+            success: false,
+            message: 'Sport and city are required to create a local club.',
+          });
+        }
+
+        const ownedLocalCount = await prisma.club.count({
+          where: {
+            createdById: caller.id,
+            type: ClubType.LOCAL_CLUB,
+          },
+        });
+        if (ownedLocalCount >= 3) {
+          return reply.status(403).send({
+            success: false,
+            message: 'You can create at most 3 local clubs.',
+          });
+        }
+      }
+
+      const sportSlug = body.sportId || sportSlugFromActivityType(body.sportType);
+      const resolvedSport = await resolveSportByIdOrName(prisma, sportSlug);
+      if (!resolvedSport) {
+        return reply.status(400).send({ success: false, message: 'Invalid sport selected' });
+      }
+
+      const requestedType =
+        caller.role === UserRole.SUPER_ADMIN && body.type === ClubType.SPORT_COMMUNITY
+          ? ClubType.SPORT_COMMUNITY
+          : ClubType.LOCAL_CLUB;
+
+      if (requestedType === ClubType.SPORT_COMMUNITY) {
+        const existingCommunity = await prisma.club.findFirst({
+          where: { sportId: resolvedSport.id, type: ClubType.SPORT_COMMUNITY },
+          select: { id: true },
+        });
+        if (existingCommunity) {
+          return reply.status(409).send({
+            success: false,
+            message: 'An official sport community already exists for this sport.',
+          });
+        }
+      }
+
+      const { privacy, isPrivate } = normalizeClubPrivacy({
+        privacy: body.privacy,
+        isPrivate: body.isPrivate,
+      });
+      const slug = await generateUniqueClubSlug(prisma, body.name, body.slug);
+
+      const club = await prisma.club.create({
+        data: {
+          name: body.name,
+          slug,
+          type: requestedType,
+          isOfficial: requestedType === ClubType.SPORT_COMMUNITY,
+          description: body.description,
+          coverUrl: body.coverUrl,
+          avatarUrl: body.avatarUrl,
+          sportId: resolvedSport.id,
+          city: body.city?.trim() || null,
+          region: body.region,
+          country: body.country,
+          sportType: body.sportType as SportActivityType,
+          privacy,
+          isPrivate,
+          createdById: caller.id,
+          memberCount: 1,
+          members: {
+            create: {
+              userId: caller.id,
+              role: ClubRole.OWNER,
+              status: ClubMemberStatus.ACTIVE,
+            },
           },
         },
-      },
-      include: {
-        sport: true,
-        _count: { select: { members: { where: { status: ClubMemberStatus.ACTIVE } } } },
-      },
-    });
+        include: {
+          sport: true,
+          _count: { select: { members: { where: { status: ClubMemberStatus.ACTIVE } } } },
+        },
+      });
 
-    return reply.status(201).send({
-      success: true,
-      data: {
-        ...club,
-        membersCount: club._count.members,
-        isMember: true,
-        myStatus: ClubMemberStatus.ACTIVE,
-        myRole: ClubRole.OWNER,
-      },
-    });
-  });
+      return reply.status(201).send({
+        success: true,
+        data: {
+          ...club,
+          membersCount: club._count.members,
+          isMember: true,
+          myStatus: ClubMemberStatus.ACTIVE,
+          myRole: ClubRole.OWNER,
+        },
+      });
+    }
+  );
 
   // GET /clubs/:id - club details (supports id or slug, respects privacy)
   fastify.get<{ Params: { id: string } }>('/:id', async (request, reply) => {

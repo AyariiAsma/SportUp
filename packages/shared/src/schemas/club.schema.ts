@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   ClubPrivacy,
   ClubRole,
+  ClubType,
   Difficulty,
   SportActivityType,
 } from '../types/enums';
@@ -15,8 +16,10 @@ const optionalUrl = z
 
 export const clubRoleSchema = z.nativeEnum(ClubRole);
 export const clubPrivacySchema = z.nativeEnum(ClubPrivacy);
+export const clubTypeSchema = z.nativeEnum(ClubType);
 
 export const createClubSchema = z.object({
+  type: clubTypeSchema.default(ClubType.LOCAL_CLUB),
   name: z.string().trim().min(3, 'Club name must be at least 3 characters').max(100),
   slug: z
     .string()
@@ -58,12 +61,18 @@ export const clubQuerySchema = z.object({
   cursor: z.string().optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
+  type: clubTypeSchema.optional(),
   sportId: z.string().optional(),
   sportType: z.nativeEnum(SportActivityType).optional(),
   city: z.string().optional(),
   region: z.string().optional(),
   privacy: clubPrivacySchema.optional(),
   search: z.string().optional(),
+});
+
+export const clubSuggestionQuerySchema = z.object({
+  sportId: z.string().trim().min(1),
+  city: z.string().trim().min(1).max(100),
 });
 
 export type ClubQueryInput = z.input<typeof clubQuerySchema>;

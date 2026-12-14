@@ -105,11 +105,27 @@ export const chatService = {
     };
   },
 
-  async sendMessage(conversationId: string, payload: SendMessageInput): Promise<ChatMessage> {
+  async sendMessage(
+    conversationId: string,
+    payload: SendMessageInput & { clientMessageId?: string }
+  ): Promise<ChatMessage> {
     const res = await api.post<ApiResponse<ChatMessage>>(
       `/chat/conversations/${conversationId}/messages`,
       payload
     );
+    return res.data.data;
+  },
+
+  async getUnreadCount(): Promise<{
+    totalUnread: number;
+    conversations: Array<{ conversationId: string; unread: number }>;
+  }> {
+    const res = await api.get<
+      ApiResponse<{
+        totalUnread: number;
+        conversations: Array<{ conversationId: string; unread: number }>;
+      }>
+    >('/chat/conversations/unread-count');
     return res.data.data;
   },
 

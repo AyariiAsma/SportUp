@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   Modal,
   Alert,
   Platform,
+  Switch,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,7 +22,16 @@ import { useLiveRunTracking } from '../../../src/hooks/useLiveRunTracking';
 import { theme } from '../../../src/theme';
 import { AppTextInput } from '../../../src/components/common/AppTextInput';
 import { StickyActionBar } from '../../../src/components/common/StickyActionBar';
+import { ActivityVisibilityPicker } from '../../../src/components/common/ActivityVisibilityPicker';
 import { activityService } from '../../../src/services/activity.service';
+import { privacyService } from '../../../src/services/privacy.service';
+import { beaconService, type LiveBeaconSession } from '../../../src/services/beacon.service';
+import { userSearchService, type SearchUser } from '../../../src/services/user.service';
+import { PRCelebrationModal } from '../../../src/components/common/PRCelebrationModal';
+import { useAuthStore } from '../../../src/stores/auth.store';
+import { trackTelemetryEvent } from '../../../src/services/telemetry';
+import { useOfflineSyncStore } from '../../../src/stores/offlineSync.store';
+import { maybeRequestStoreReview } from '../../../src/utils/storeReview';
 import {
   SportActivityType,
   ActivityVisibility,
@@ -88,7 +98,93 @@ export default function LiveRunScreen() {
   const [workoutTitle, setWorkoutTitle] = useState('');
   const [workoutNotes, setWorkoutNotes] = useState('');
   const [visibility, setVisibility] = useState<ActivityVisibility>(ActivityVisibility.PUBLIC);
+  const [hideMap, setHideMap] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Live Beacon safety sharing state
+  const { user } = useAuthStore();
+  const [activeBeacon, setActiveBeacon] = useState<LiveBeaconSession | null>(null);
+  const [beaconModalOpen, setBeaconModalOpen] = useState(false);
+  const [trustedCandidates, setTrustedCandidates] = useState<SearchUser[]>([]);
+  const [selectedTrustedIds, setSelectedTrustedIds] = useState<string[]>([]);
+  const [beaconBusy, setBeaconBusy] = useState(false);
+  const lastBeaconPingRef = useRef<number>(0);
+  const [celebrationState, setCelebrationState] = useState<{
+    visible: boolean;
+    activityId?: string;
+    pointsAwarded: number;
+    prs: Array<{ type: string; value: number; isNew?: boolean }>;
+    badges: Array<{ badgeKey: string; title: string; description: string }>;
+  }>({ visible: false, pointsAwarded: 0, prs: [], badges: [] });
+
+  useEffect(() => {
+    beaconService.getActiveBeacon().then(setActiveBeacon).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!activeBeacon?.isActive || route.length === 0) return;
+    const now = Date.now();
+    if (now - lastBeaconPingRef.current < 15_000) return;
+    lastBeaconPingRef.current = now;
+    const latest = route[route.length - 1];
+    beaconService.pingBeacon(latest.latitude, latest.longitude).catch(() => {});
+  }, [activeBeacon?.isActive, route.length]);
+
+  const openBeaconModal = async () => {
+    setBeaconModalOpen(true);
+    try {
+      const candidates = user?.id
+        ? await userSearchService.getFollowing(user.id)
+        : await userSearchService.getOnlineUsers();
+      if (candidates.length > 0) {
+        setTrustedCandidates(candidates);
+      } else {
+        setTrustedCandidates(await userSearchService.getOnlineUsers());
+      }
+    } catch {
+      setTrustedCandidates([]);
+    }
+  };
+
+  const handleStartBeacon = async () => {
+    if (selectedTrustedIds.length === 0 || selectedTrustedIds.length > 3) {
+      Alert.alert('Trusted Contacts', 'Pick between 1 and 3 trusted contacts.');
+      return;
+    }
+    setBeaconBusy(true);
+    try {
+      const latest = route[route.length - 1];
+      const session = await beaconService.startBeacon({
+        trustedUserIds: selectedTrustedIds,
+        expiresInMinutes: 120,
+        lat: latest?.latitude,
+        lng: latest?.longitude,
+      });
+      setActiveBeacon(session);
+      setBeaconModalOpen(false);
+      Alert.alert('Live Beacon Active', 'Your trusted contacts can see your live position for 2h.');
+    } catch (err: any) {
+      Alert.alert('Beacon Error', err?.response?.data?.message || 'Could not start beacon');
+    } finally {
+      setBeaconBusy(false);
+    }
+  };
+
+  const handleStopBeacon = async () => {
+    await beaconService.stopBeacon().catch(() => {});
+    setActiveBeacon(null);
+  };
+
+  useEffect(() => {
+    privacyService
+      .getPrivacySettings()
+      .then((s) => {
+        if (s?.defaultActivityVisibility) {
+          setVisibility(s.defaultActivityVisibility);
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [activeTab, setActiveTab] = useState<'splits' | 'stats'>('splits');
 
   const isRide = sportType === SportActivityType.RIDE;
@@ -129,6 +225,7 @@ export default function LiveRunScreen() {
       title: workoutTitle.trim() || getDefaultTitle(),
       sportType,
       visibility,
+      hideMap,
       status: ActivityStatus.COMPLETED,
       isManual: false,
       eventId: eventId || null,
@@ -150,9 +247,26 @@ export default function LiveRunScreen() {
 
     try {
       const res = await activityService.syncActivity(payload);
+      if (activeBeacon?.isActive) {
+        await beaconService.stopBeacon().catch(() => {});
+        setActiveBeacon(null);
+      }
       stopTracking();
       setIsSaving(false);
       setShowSaveModal(false);
+      trackTelemetryEvent('run_saved', { sportType, distanceKm: payload.distanceKm, visibility, hideMap });
+      const unlockedPrs = (res.newPersonalRecords || []).filter((p: any) => p.isNew !== false);
+      const unlockedBadges = res.newBadges || [];
+      if (unlockedPrs.length > 0 || unlockedBadges.length > 0) {
+        setCelebrationState({
+          visible: true,
+          activityId: res.data?.id,
+          pointsAwarded: res.pointsAwarded ?? 0,
+          prs: unlockedPrs,
+          badges: unlockedBadges,
+        });
+        return;
+      }
       const ptsMsg =
         res.pointsAwarded && res.pointsAwarded > 0
           ? `\n\n⚡ +${res.pointsAwarded} points earned!`
@@ -174,6 +288,8 @@ export default function LiveRunScreen() {
       const savedLocally = await activityService.queueOfflineActivity(payload);
       setIsSaving(false);
       if (savedLocally) {
+        await useOfflineSyncStore.getState().refreshPendingCount();
+        trackTelemetryEvent('offline_run_queued', { sportType });
         stopTracking();
         setShowSaveModal(false);
         Alert.alert(
@@ -275,7 +391,32 @@ export default function LiveRunScreen() {
         )}
 
         {renderGpsBars()}
+        <TouchableOpacity
+          onPress={activeBeacon?.isActive ? handleStopBeacon : openBeaconModal}
+          style={[styles.beaconPill, activeBeacon?.isActive && styles.beaconPillActive]}
+        >
+          <Ionicons
+            name="radio-outline"
+            size={15}
+            color={activeBeacon?.isActive ? '#fff' : theme.colors.secondary}
+          />
+          <Text style={[styles.beaconPillText, activeBeacon?.isActive && { color: '#fff' }]}>
+            {activeBeacon?.isActive ? 'Sharing' : 'Beacon'}
+          </Text>
+        </TouchableOpacity>
       </View>
+
+      {activeBeacon?.isActive && (
+        <View style={styles.beaconBanner}>
+          <Ionicons name="shield-checkmark" size={16} color="#fff" />
+          <Text style={styles.beaconBannerText}>
+            LIVE BEACON SHARING ({activeBeacon.trustedUserIds.length} contact(s)) · Tap to stop
+          </Text>
+          <TouchableOpacity onPress={handleStopBeacon}>
+            <Text style={styles.beaconStopText}>Stop</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Crash Recovery Notification Banner */}
       {crashedSession && trackingStatus === 'IDLE' && (
@@ -287,7 +428,13 @@ export default function LiveRunScreen() {
             </Text>
           </View>
           <View style={styles.recoveryActions}>
-            <TouchableOpacity onPress={restoreCrashedSession} style={styles.recoveryResumeBtn}>
+            <TouchableOpacity
+              onPress={() => {
+                trackTelemetryEvent('crash_session_recovered');
+                restoreCrashedSession();
+              }}
+              style={styles.recoveryResumeBtn}
+            >
               <Text style={styles.recoveryResumeText}>Resume</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={dismissCrashedSession} style={styles.recoveryDismissBtn}>
@@ -481,37 +628,25 @@ export default function LiveRunScreen() {
                   maxHeight={132}
                 />
 
-                <Text style={styles.inputLabel} maxFontSizeMultiplier={1.3}>
-                  Visibility
-                </Text>
-                <View style={styles.visibilityRow}>
-                  {[
-                    { key: ActivityVisibility.PUBLIC, label: 'Everyone', icon: 'globe-outline' as const },
-                    { key: ActivityVisibility.FOLLOWERS, label: 'Followers', icon: 'people-outline' as const },
-                    { key: ActivityVisibility.ONLY_ME, label: 'Only Me', icon: 'lock-closed-outline' as const },
-                  ].map((item) => {
-                    const selected = visibility === item.key;
-                    return (
-                      <TouchableOpacity
-                        key={item.key}
-                        style={[styles.visibilityBtn, selected && styles.visibilityBtnActive]}
-                        onPress={() => setVisibility(item.key)}
-                      >
-                        <Ionicons
-                          name={item.icon}
-                          size={16}
-                          color={selected ? '#fff' : theme.colors.textMuted}
-                          style={{ marginRight: 4 }}
-                        />
-                        <Text
-                          style={[styles.visibilityText, selected && styles.visibilityTextActive]}
-                          maxFontSizeMultiplier={1.3}
-                        >
-                          {item.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+                <ActivityVisibilityPicker
+                  value={visibility}
+                  onChange={setVisibility}
+                />
+
+                <View style={styles.hideMapRow}>
+                  <View style={{ flex: 1, marginRight: 12 }}>
+                    <Text style={styles.hideMapTitle} maxFontSizeMultiplier={1.3}>
+                      Hide Route Map From Others
+                    </Text>
+                    <Text style={styles.hideMapSub} maxFontSizeMultiplier={1.3}>
+                      Distance, time & points remain visible; GPS trace is hidden to other athletes.
+                    </Text>
+                  </View>
+                  <Switch
+                    value={hideMap}
+                    onValueChange={setHideMap}
+                    trackColor={{ false: 'rgba(255,255,255,0.1)', true: theme.colors.primary }}
+                  />
                 </View>
               </KeyboardAwareScrollView>
 
@@ -550,6 +685,94 @@ export default function LiveRunScreen() {
           </KeyboardAvoidingView>
         </KeyboardProvider>
       </Modal>
+
+      {/* Live Beacon Trusted Contacts Modal */}
+      <Modal
+        visible={beaconModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setBeaconModalOpen(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalSheet, { padding: 20 }]}>
+            <Text style={styles.modalHeading}>Live Safety Beacon</Text>
+            <Text style={styles.modalSubheading}>
+              Share your real-time GPS location with up to 3 trusted contacts (auto-expires in 2h).
+            </Text>
+            <ScrollView style={{ maxHeight: 220, marginVertical: 12 }}>
+              {trustedCandidates.length === 0 ? (
+                <Text style={styles.emptySplits}>Follow athletes to add them as trusted contacts.</Text>
+              ) : (
+                trustedCandidates.map((c) => {
+                  const chosen = selectedTrustedIds.includes(c.id);
+                  return (
+                    <TouchableOpacity
+                      key={c.id}
+                      style={[styles.beaconRow, chosen && styles.beaconRowActive]}
+                      onPress={() =>
+                        setSelectedTrustedIds((prev) =>
+                          prev.includes(c.id)
+                            ? prev.filter((i) => i !== c.id)
+                            : prev.length < 3
+                              ? [...prev, c.id]
+                              : prev
+                        )
+                      }
+                    >
+                      <Text style={{ color: theme.colors.text, fontWeight: '600', flex: 1 }}>
+                        {c.name} (@{c.username})
+                      </Text>
+                      <Ionicons
+                        name={chosen ? 'checkbox' : 'square-outline'}
+                        size={20}
+                        color={chosen ? theme.colors.primary : theme.colors.textMuted}
+                      />
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+            </ScrollView>
+            <StickyActionBar
+              includeSafeAreaBottom={false}
+              secondaryButton={{
+                title: 'Cancel',
+                variant: 'outline',
+                onPress: () => setBeaconModalOpen(false),
+              }}
+              primaryButton={{
+                title: `Share (${selectedTrustedIds.length}/3)`,
+                isLoading: beaconBusy,
+                disabled: selectedTrustedIds.length === 0 || beaconBusy,
+                onPress: handleStartBeacon,
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
+
+      <PRCelebrationModal
+        visible={celebrationState.visible}
+        pointsAwarded={celebrationState.pointsAwarded}
+        personalRecords={celebrationState.prs}
+        badges={celebrationState.badges}
+        onViewDetails={() => {
+          const aid = celebrationState.activityId;
+          const had7d = celebrationState.badges.some((b) => b.badgeKey === 'STREAK_7_DAYS');
+          setCelebrationState((prev) => ({ ...prev, visible: false }));
+          maybeRequestStoreReview(had7d ? 'STREAK_7D' : 'PR').catch(() => {});
+          if (aid) {
+            router.replace(`/(app)/run/${aid}` as any);
+          } else {
+            router.back();
+          }
+        }}
+        onClose={() => {
+          const had7d = celebrationState.badges.some((b) => b.badgeKey === 'STREAK_7_DAYS');
+          setCelebrationState((prev) => ({ ...prev, visible: false }));
+          maybeRequestStoreReview(had7d ? 'STREAK_7D' : 'PR').catch(() => {});
+          router.back();
+        }}
+      />
     </View>
   );
 }
@@ -931,5 +1154,69 @@ const styles = StyleSheet.create({
   },
   visibilityTextActive: {
     color: '#fff',
+  },
+  hideMapRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderRadius: 10,
+    padding: 12,
+    marginTop: 6,
+  },
+  hideMapTitle: {
+    color: theme.colors.text,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  hideMapSub: {
+    color: theme.colors.textMuted,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  beaconPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 16,
+    backgroundColor: 'rgba(42,183,202,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(42,183,202,0.35)',
+  },
+  beaconPillActive: {
+    backgroundColor: '#EF4444',
+    borderColor: '#EF4444',
+  },
+  beaconPillText: {
+    color: theme.colors.secondary,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  beaconBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#DC2626',
+  },
+  beaconBannerText: { flex: 1, color: '#fff', fontSize: 11, fontWeight: '700' },
+  beaconStopText: { color: '#fff', fontSize: 12, fontWeight: '800', textDecorationLine: 'underline' },
+  beaconRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    marginBottom: 6,
+  },
+  beaconRowActive: {
+    borderWidth: 1,
+    borderColor: theme.colors.primary,
   },
 });

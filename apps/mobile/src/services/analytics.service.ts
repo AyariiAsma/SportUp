@@ -4,10 +4,14 @@ import {
   CreateGoalInput,
   CreateSegmentInput,
   PersonalRecordItem,
+  StreakSummary,
+  WeeklyRecapData,
 } from '@sportup/shared';
 
 export interface DashboardResponse {
   period: 'week' | 'month' | 'year';
+  isPremium?: boolean;
+  heatmapLocked?: boolean;
   summary: {
     totalDistanceKm: number;
     totalDurationSec: number;
@@ -76,10 +80,26 @@ export interface SegmentLeaderboardEntry {
   };
 }
 
+export interface PremiumInsightsResponse {
+  acuteLoad: number;
+  chronicWeeklyAvg: number;
+  acwrRatio: number;
+  acwrZone: 'IDLE' | 'DETRAINING' | 'SWEET_SPOT' | 'HIGH_STRAIN';
+  analyzedActivities: number;
+  heatmapPoints: Array<{ lat: number; lng: number }>;
+}
+
 export const analyticsService = {
   async getDashboard(period: 'week' | 'month' | 'year' = 'week', sportType?: SportActivityType): Promise<DashboardResponse> {
     const res = await api.get('/analytics/dashboard', {
       params: { period, sportType },
+    });
+    return res.data.data;
+  },
+
+  async getPremiumInsights(sportType?: SportActivityType): Promise<PremiumInsightsResponse> {
+    const res = await api.get('/analytics/premium-insights', {
+      params: sportType ? { sportType } : undefined,
     });
     return res.data.data;
   },
@@ -89,14 +109,40 @@ export const analyticsService = {
     return res.data.data;
   },
 
-  async getGoals(): Promise<AthleteGoalItem[]> {
-    const res = await api.get('/analytics/goals');
+  async getGoals(sportType?: SportActivityType): Promise<AthleteGoalItem[]> {
+    const res = await api.get('/analytics/goals', { params: sportType ? { sportType } : undefined });
     return res.data.data;
+  },
+
+  async getGoalsWithStreaks(
+    sportType?: SportActivityType
+  ): Promise<{ goals: AthleteGoalItem[]; streaks: StreakSummary }> {
+    const res = await api.get('/analytics/goals', { params: sportType ? { sportType } : undefined });
+    return { goals: res.data.data, streaks: res.data.streaks };
   },
 
   async createGoal(data: CreateGoalInput): Promise<AthleteGoalItem> {
     const res = await api.post('/analytics/goals', data);
     return res.data.data;
+  },
+
+  async deleteGoal(id: string): Promise<void> {
+    await api.delete(`/analytics/goals/${id}`);
+  },
+
+  async getStreaks(sportType?: SportActivityType): Promise<StreakSummary> {
+    const res = await api.get('/analytics/streaks', { params: sportType ? { sportType } : undefined });
+    return res.data.data;
+  },
+
+  async getWeeklyRecap(sportType?: SportActivityType): Promise<WeeklyRecapData> {
+    const res = await api.get('/analytics/weekly-recap', { params: sportType ? { sportType } : undefined });
+    return res.data.data;
+  },
+
+  async dispatchWeeklyRecap(): Promise<{ dispatched: boolean; pushSent?: boolean; data: WeeklyRecapData }> {
+    const res = await api.post('/analytics/weekly-recap/dispatch');
+    return res.data;
   },
 
   async exploreSegments(params?: { lat?: number; lng?: number; radiusKm?: number; sportType?: SportActivityType }): Promise<SegmentItem[]> {

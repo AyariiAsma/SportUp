@@ -10,13 +10,14 @@ import {
   Image,
   Modal,
   Switch,
+  Share,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
-import { ClubPrivacy } from '@sportup/shared';
+import { ClubPrivacy, buildInviteLinks } from '@sportup/shared';
 import { theme } from '../../../src/theme';
 import { clubService } from '../../../src/services/club.service';
 import { AppTextInput, FormScreen, StickyActionBar } from '../../../src/components/common';
@@ -291,13 +292,23 @@ export default function ClubDetailScreen() {
         <Text style={styles.headerTitle} numberOfLines={1}>
           {club.name}
         </Text>
-        {canManage ? (
-          <TouchableOpacity onPress={openEditModal} style={styles.iconBtn}>
-            <Ionicons name="create-outline" size={20} color={theme.colors.primary} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <TouchableOpacity
+            onPress={() => {
+              const link = buildInviteLinks({ type: 'club', id: club.id, label: club.name });
+              Share.share({ message: link.shareMessage, url: link.deepLink });
+            }}
+            style={styles.iconBtn}
+            accessibilityLabel="Invite to club"
+          >
+            <Ionicons name="share-social-outline" size={20} color={theme.colors.primary} />
           </TouchableOpacity>
-        ) : (
-          <View style={{ width: 38 }} />
-        )}
+          {canManage && (
+            <TouchableOpacity onPress={openEditModal} style={styles.iconBtn}>
+              <Ionicons name="create-outline" size={20} color={theme.colors.primary} />
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 110 }}>

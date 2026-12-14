@@ -7,10 +7,12 @@ import {
   createCommentSchema,
   eventQuerySchema,
   markAttendanceSchema,
+  runningLateSchema,
   validateEventExtra,
 } from '@sportup/shared';
 import { applyAttendanceDecision } from '../rank/rank.service';
 import { enqueueFollowerNotifications } from '../../lib/jobs';
+import { sendExpoPushBatch } from '../../lib/push';
 import {
   buildPublicClubVisibilityCondition,
   canViewPrivateClubContent,
@@ -30,11 +32,17 @@ function computeEventStatus(startAt: Date, endAt: Date | null, durationMin: numb
 
 // Helper: format an event row for API response
 function formatEvent(event: any, currentUserId?: string | null) {
-  const computedStatus = computeEventStatus(event.startAt, event.endAt, event.durationMin);
+  const computedStatus =
+    event.status === 'CANCELLED'
+      ? 'CANCELLED'
+      : computeEventStatus(event.startAt, event.endAt, event.durationMin);
   const participantCount = event._count?.participants ?? event.participantCount ?? 0;
-  const isJoined = currentUserId
-    ? (event.participants?.some((p: any) => p.userId === currentUserId && p.status === 'CONFIRMED') ?? false)
-    : false;
+  const myParticipant = currentUserId
+    ? event.participants?.find((p: any) => p.userId === currentUserId)
+    : null;
+  const isJoined = myParticipant?.status === 'CONFIRMED';
+  const myStatus = myParticipant?.status ?? null;
+  const isRunningLate = Boolean(myParticipant?.isRunningLate);
   const likesCount = event._count?.likes ?? event.likesCount ?? 0;
   const isLiked = currentUserId
     ? (event.likes?.some((l: any) => l.userId === currentUserId) ?? false)
@@ -61,6 +69,8 @@ function formatEvent(event: any, currentUserId?: string | null) {
     status: computedStatus,
     participantCount,
     isJoined,
+    myStatus,
+    isRunningLate,
     likesCount,
     isLiked,
     likes: undefined,
@@ -287,15 +297,38 @@ export async function eventRoutes(app: FastifyInstance) {
       ? validateEventExtra(sport.name, body.metadata)
       : undefined;
 
-    const { routeCoordinates, sportId: _ignored, metadata: _rawMeta, ...eventData } = body;
+    const {
+      routeCoordinates,
+      sportId: _ignored,
+      metadata: _rawMeta,
+      recurrenceRule,
+      occurrencesCount,
+      ...eventData
+    } = body;
 
+    let seriesId: string | undefined;
+    if (recurrenceRule) {
+      const series = await prisma.eventSeries.create({
+        data: {
+          title: eventData.title,
+          organizerId,
+          frequency: recurrenceRule,
+        },
+      });
+      seriesId = series.id;
+    }
+
+    const baseStartAt = new Date(eventData.startAt);
+    const baseEndAt = eventData.endAt ? new Date(eventData.endAt) : undefined;
     const event = await prisma.event.create({
       data: {
         ...eventData,
+        recurrenceRule: recurrenceRule ?? undefined,
+        seriesId,
         metadata: validatedMetadata,
         sportId: targetSportId,
-        startAt: new Date(eventData.startAt),
-        endAt: eventData.endAt ? new Date(eventData.endAt) : undefined,
+        startAt: baseStartAt,
+        endAt: baseEndAt,
         organizerId,
         status: 'PUBLISHED',
         route: routeCoordinates && routeCoordinates.length > 0 ? {
@@ -312,6 +345,33 @@ export async function eventRoutes(app: FastifyInstance) {
         _count: { select: { participants: { where: { status: 'CONFIRMED' } } } },
       },
     });
+
+    // Generate future recurring occurrences when requested
+    const totalOccurrences = occurrencesCount ?? 4;
+    if (recurrenceRule && seriesId && totalOccurrences > 1) {
+      const durationMs = baseEndAt ? baseEndAt.getTime() - baseStartAt.getTime() : null;
+      const stepDays = recurrenceRule === 'BIWEEKLY' ? 14 : recurrenceRule === 'MONTHLY' ? 28 : 7;
+      for (let i = 1; i < totalOccurrences; i++) {
+        const nextStart = new Date(baseStartAt.getTime() + i * stepDays * 24 * 3600_000);
+        const nextEnd = durationMs != null ? new Date(nextStart.getTime() + durationMs) : undefined;
+        await prisma.event.create({
+          data: {
+            ...eventData,
+            recurrenceRule,
+            seriesId,
+            metadata: validatedMetadata,
+            sportId: targetSportId,
+            startAt: nextStart,
+            endAt: nextEnd,
+            organizerId,
+            status: 'PUBLISHED',
+            participants: {
+              create: [{ userId: organizerId, status: 'CONFIRMED' }],
+            },
+          } as any,
+        }).catch(() => {});
+      }
+    }
 
     // Auto-enroll the organizer as a CONFIRMED participant so they
     // appear in the participants list and can receive rank points
@@ -355,7 +415,7 @@ export async function eventRoutes(app: FastifyInstance) {
     if (!event) return reply.status(404).send({ success: false, message: 'Event not found' });
     if (event.organizerId !== userId) return reply.status(403).send({ success: false, message: 'Not authorized' });
 
-    const { routeCoordinates, ...eventData } = body;
+    const { routeCoordinates, recurrenceRule: _r, occurrencesCount: _o, ...eventData } = body;
 
     if (routeCoordinates !== undefined) {
       await prisma.eventRoute.deleteMany({ where: { eventId: id } });
@@ -385,7 +445,87 @@ export async function eventRoutes(app: FastifyInstance) {
       },
     });
 
+    // Notify participants on reschedule
+    const isRescheduled =
+      eventData.startAt &&
+      new Date(eventData.startAt).getTime() !== event.startAt.getTime();
+    if (isRescheduled) {
+      const participants = await prisma.eventParticipant.findMany({
+        where: { eventId: id, userId: { not: userId }, status: { in: ['CONFIRMED', 'WAITLISTED'] } },
+        include: { user: { select: { id: true, expoPushToken: true } } },
+      });
+      if (participants.length > 0) {
+        await prisma.notification.createMany({
+          data: participants.map((p) => ({
+            userId: p.userId,
+            type: 'EVENT_UPDATED',
+            title: 'Event Rescheduled',
+            body: `"${updated.title}" has a new time: ${updated.startAt.toLocaleString()}`,
+            data: { eventId: id },
+          })),
+        }).catch(() => {});
+        sendExpoPushBatch(
+          participants
+            .filter((p) => !!p.user.expoPushToken)
+            .map((p) => ({
+              to: p.user.expoPushToken!,
+              title: 'Event Rescheduled',
+              body: `"${updated.title}" moved to ${updated.startAt.toLocaleString()}`,
+              data: { eventId: id },
+            }))
+        ).catch(() => {});
+      }
+    }
+
     return reply.send({ success: true, data: formatEvent(updated, userId) });
+  });
+
+  // ─── Cancel Event (Notify All Participants) ────────────
+
+  app.post('/:id/cancel', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { id: userId } = request.user as { id: string };
+
+    const event = await prisma.event.findUnique({ where: { id } });
+    if (!event) return reply.status(404).send({ success: false, message: 'Event not found' });
+    if (event.organizerId !== userId) {
+      return reply.status(403).send({ success: false, message: 'Not authorized' });
+    }
+
+    const cancelled = await prisma.event.update({
+      where: { id },
+      data: { status: 'CANCELLED' },
+    });
+
+    const participants = await prisma.eventParticipant.findMany({
+      where: { eventId: id, userId: { not: userId }, status: { in: ['CONFIRMED', 'WAITLISTED'] } },
+      include: { user: { select: { id: true, expoPushToken: true } } },
+    });
+
+    if (participants.length > 0) {
+      await prisma.notification.createMany({
+        data: participants.map((p) => ({
+          userId: p.userId,
+          type: 'EVENT_CANCELLED',
+          title: 'Event Cancelled',
+          body: `"${event.title}" has been cancelled by the organizer.`,
+          data: { eventId: id },
+        })),
+      }).catch(() => {});
+
+      sendExpoPushBatch(
+        participants
+          .filter((p) => !!p.user.expoPushToken)
+          .map((p) => ({
+            to: p.user.expoPushToken!,
+            title: 'Event Cancelled',
+            body: `"${event.title}" was cancelled.`,
+            data: { eventId: id },
+          }))
+      ).catch(() => {});
+    }
+
+    return reply.send({ success: true, data: cancelled });
   });
 
   // ─── Delete Event ──────────────────────────────────────
@@ -421,27 +561,35 @@ export async function eventRoutes(app: FastifyInstance) {
     if (computedStatus === 'COMPLETED') return reply.status(400).send({ success: false, message: 'This run has already completed' });
     if (computedStatus === 'CANCELLED' || event.status === 'CANCELLED') return reply.status(400).send({ success: false, message: 'This run has been cancelled' });
 
-    // Enforce capacity — full events cannot accept confirmed participants
-    if (event.maxParticipants && event._count.participants >= event.maxParticipants) {
-      return reply.status(400).send({ success: false, message: 'This run is full' });
-    }
+    // Full events place new joiners onto the WAITLIST
+    const isFull = Boolean(event.maxParticipants && event._count.participants >= event.maxParticipants);
+    const joinStatus = isFull ? 'WAITLISTED' : 'CONFIRMED';
 
     try {
-      await prisma.eventParticipant.create({ data: { eventId, userId, status: 'CONFIRMED' } });
-      const evConv = await prisma.conversation.findUnique({ where: { eventId } });
-      if (evConv) {
-        await prisma.conversationMember.upsert({
-          where: { conversationId_userId: { conversationId: evConv.id, userId } },
-          create: { conversationId: evConv.id, userId, role: 'MEMBER' },
-          update: {},
+      await prisma.eventParticipant.create({ data: { eventId, userId, status: joinStatus } });
+      if (isFull) {
+        await prisma.event.update({
+          where: { id: eventId },
+          data: { waitlistSize: { increment: 1 } },
         });
+      } else {
+        const evConv = await prisma.conversation.findUnique({ where: { eventId } });
+        if (evConv) {
+          await prisma.conversationMember.upsert({
+            where: { conversationId_userId: { conversationId: evConv.id, userId } },
+            create: { conversationId: evConv.id, userId, role: 'MEMBER' },
+            update: {},
+          });
+        }
       }
       await prisma.notification.create({
         data: {
           userId: event.organizerId,
           type: 'EVENT_JOINED',
-          title: 'New Runner Joined!',
-          body: `Someone joined your run "${event.title}"`,
+          title: isFull ? 'New Waitlist Request' : 'New Runner Joined!',
+          body: isFull
+            ? `Someone joined the waitlist for "${event.title}"`
+            : `Someone joined your run "${event.title}"`,
           data: { eventId, userId },
         },
       });
@@ -449,10 +597,14 @@ export async function eventRoutes(app: FastifyInstance) {
       return reply.status(409).send({ success: false, message: 'You have already joined this run' });
     }
 
-    return reply.status(201).send({ success: true, message: 'Joined successfully' });
+    return reply.status(201).send({
+      success: true,
+      data: { status: joinStatus, waitlisted: isFull },
+      message: isFull ? 'Event is full — added to waitlist' : 'Joined successfully',
+    });
   });
 
-  // ─── Leave Event ───────────────────────────────────────
+  // ─── Leave Event (Auto-Promote Waitlist) ──────────────
 
   app.delete('/:id/join', { preHandler: [app.authenticate] }, async (request, reply) => {
     const { id: eventId } = request.params as { id: string };
@@ -469,14 +621,180 @@ export async function eventRoutes(app: FastifyInstance) {
     if (computedStatus === 'STARTED') return reply.status(400).send({ success: false, message: 'Cannot leave a run that has already started' });
     if (computedStatus === 'COMPLETED') return reply.status(400).send({ success: false, message: 'Cannot leave a completed run' });
 
-    await prisma.eventParticipant.deleteMany({ where: { eventId, userId } });
+    const existingMembership = await prisma.eventParticipant.findUnique({
+      where: { eventId_userId: { eventId, userId } },
+    });
+    if (!existingMembership) {
+      return reply.send({ success: true, message: 'Left run successfully' });
+    }
+
+    await prisma.eventParticipant.delete({ where: { id: existingMembership.id } });
     const evConv = await prisma.conversation.findUnique({ where: { eventId } });
     if (evConv) {
       await prisma.conversationMember.deleteMany({
         where: { conversationId: evConv.id, userId },
       });
     }
+
+    if (existingMembership.status === 'WAITLISTED') {
+      await prisma.event.update({
+        where: { id: eventId },
+        data: { waitlistSize: Math.max(0, event.waitlistSize - 1) },
+      });
+    } else if (existingMembership.status === 'CONFIRMED') {
+      // Auto-promote oldest waitlisted participant
+      const nextInLine = await prisma.eventParticipant.findFirst({
+        where: { eventId, status: 'WAITLISTED' },
+        orderBy: { joinedAt: 'asc' },
+        include: { user: { select: { id: true, expoPushToken: true } } },
+      });
+      if (nextInLine) {
+        await prisma.eventParticipant.update({
+          where: { id: nextInLine.id },
+          data: { status: 'CONFIRMED' },
+        });
+        await prisma.event.update({
+          where: { id: eventId },
+          data: { waitlistSize: Math.max(0, event.waitlistSize - 1) },
+        });
+        if (evConv) {
+          await prisma.conversationMember.upsert({
+            where: { conversationId_userId: { conversationId: evConv.id, userId: nextInLine.userId } },
+            create: { conversationId: evConv.id, userId: nextInLine.userId, role: 'MEMBER' },
+            update: {},
+          });
+        }
+        await prisma.notification.create({
+          data: {
+            userId: nextInLine.userId,
+            type: 'EVENT_WAITLIST_PROMOTED',
+            title: 'Spot Opened Up! 🎉',
+            body: `You moved off the waitlist and are confirmed for "${event.title}"!`,
+            data: { eventId },
+          },
+        }).catch(() => {});
+        if (nextInLine.user.expoPushToken) {
+          sendExpoPushBatch([
+            {
+              to: nextInLine.user.expoPushToken,
+              title: 'You are in!',
+              body: `A spot opened up for "${event.title}".`,
+              data: { eventId },
+            },
+          ]).catch(() => {});
+        }
+      }
+    }
+
     return reply.send({ success: true, message: 'Left run successfully' });
+  });
+
+  // ─── "I'm Running Late" Status ────────────────────────
+
+  app.post('/:id/late', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const { id: eventId } = request.params as { id: string };
+    const { id: userId } = request.user as { id: string };
+    const body = runningLateSchema.parse(request.body ?? {});
+
+    const [event, participant, sender] = await Promise.all([
+      prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, organizerId: true } }),
+      prisma.eventParticipant.findUnique({ where: { eventId_userId: { eventId, userId } } }),
+      prisma.user.findUnique({ where: { id: userId }, select: { id: true, name: true, expoPushToken: true } }),
+    ]);
+
+    if (!event) return reply.status(404).send({ success: false, message: 'Event not found' });
+    if (!participant) {
+      return reply.status(403).send({ success: false, message: 'Join the event first' });
+    }
+
+    const updated = await prisma.eventParticipant.update({
+      where: { id: participant.id },
+      data: {
+        isRunningLate: true,
+        runningLateMinutes: body.minutesLate,
+        runningLateAt: new Date(),
+      },
+    });
+
+    if (event.organizerId !== userId) {
+      const organizer = await prisma.user.findUnique({
+        where: { id: event.organizerId },
+        select: { id: true, expoPushToken: true },
+      });
+      await prisma.notification.create({
+        data: {
+          userId: event.organizerId,
+          type: 'EVENT_RUNNING_LATE',
+          title: 'Participant Running Late',
+          body: `${sender?.name || 'An athlete'} is ~${body.minutesLate} min late for "${event.title}"${body.message ? `: ${body.message}` : ''}`,
+          data: { eventId, userId, minutesLate: body.minutesLate },
+        },
+      }).catch(() => {});
+      if (organizer?.expoPushToken) {
+        sendExpoPushBatch([
+          {
+            to: organizer.expoPushToken,
+            title: `${sender?.name || 'Athlete'} running late (~${body.minutesLate}m)`,
+            body: `For "${event.title}"`,
+            data: { eventId },
+          },
+        ]).catch(() => {});
+      }
+    }
+
+    return reply.send({ success: true, data: updated });
+  });
+
+  // ─── Event Weather Forecast (Open-Meteo) ───────────────
+
+  app.get('/:id/weather', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const event = await prisma.event.findUnique({
+      where: { id },
+      select: { id: true, lat: true, lng: true, startAt: true, city: true },
+    });
+    if (!event) return reply.status(404).send({ success: false, message: 'Event not found' });
+    if (event.lat == null || event.lng == null) {
+      return reply.send({ success: true, data: { available: false, reason: 'no_coordinates' } });
+    }
+
+    try {
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${event.lat}&longitude=${event.lng}&hourly=temperature_2m,precipitation_probability,windspeed_10m,weathercode&forecast_days=14&timezone=auto`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+      if (!res.ok) {
+        return reply.send({ success: true, data: { available: false, reason: 'provider_error' } });
+      }
+      const json: any = await res.json();
+      const times: string[] = json?.hourly?.time ?? [];
+      if (!times.length) {
+        return reply.send({ success: true, data: { available: false, reason: 'outside_range' } });
+      }
+
+      const targetMs = event.startAt.getTime();
+      let bestIdx = 0;
+      let bestDiff = Infinity;
+      for (let i = 0; i < times.length; i++) {
+        const diff = Math.abs(new Date(times[i]).getTime() - targetMs);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = i;
+        }
+      }
+
+      return reply.send({
+        success: true,
+        data: {
+          available: true,
+          forecastTime: times[bestIdx],
+          temperatureC: json.hourly.temperature_2m?.[bestIdx] ?? null,
+          precipitationProbability: json.hourly.precipitation_probability?.[bestIdx] ?? null,
+          windSpeedKmh: json.hourly.windspeed_10m?.[bestIdx] ?? null,
+          weatherCode: json.hourly.weathercode?.[bestIdx] ?? null,
+        },
+      });
+    } catch {
+      return reply.send({ success: true, data: { available: false, reason: 'timeout' } });
+    }
   });
 
   // ─── Get Participants ──────────────────────────────────

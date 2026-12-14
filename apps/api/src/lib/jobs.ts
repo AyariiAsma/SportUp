@@ -1,5 +1,5 @@
 import { prisma } from '../prisma/client';
-import { sendExpoPushBatch } from './push';
+import { isWithinQuietHours, sendExpoPushBatch } from './push';
 
 export type FollowActivityType =
   | 'NEW_FOLLOWER_POST'
@@ -39,6 +39,10 @@ async function runFollowerFanout(input: FollowerFanoutInput): Promise<void> {
           settings: {
             select: {
               notifyFollowActivity: true,
+              quietHoursEnabled: true,
+              quietHoursStart: true,
+              quietHoursEnd: true,
+              timezoneOffsetMin: true,
             },
           },
         },
@@ -67,9 +71,9 @@ async function runFollowerFanout(input: FollowerFanoutInput): Promise<void> {
     });
   }
 
-  // Dispatch Expo push notifications
+  // Dispatch Expo push notifications (honoring quiet hours)
   const pushMessages = eligible
-    .filter((f) => !!f.follower.expoPushToken)
+    .filter((f) => !!f.follower.expoPushToken && !isWithinQuietHours(f.follower.settings))
     .map((f) => ({
       to: f.follower.expoPushToken!,
       title: input.title,

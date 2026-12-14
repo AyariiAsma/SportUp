@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { Platform } from 'react-native';
 import { storage } from '../utils/storage';
+import { useServerStatusStore } from '../stores/serverStatus.store';
 
 import Constants from 'expo-constants';
 
@@ -49,25 +50,58 @@ const processQueue = (error: any, token: string | null = null) => {
   failedQueue = [];
 };
 
-// Request interceptor: attach token
+// Request interceptor: attach token and track slow cold starts
 api.interceptors.request.use(
-  async (config) => {
+  async (config: any) => {
     const token = await storage.getItem('access_token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+    config._wakeTimer = setTimeout(() => {
+      useServerStatusStore.getState().setWakingUp(true);
+    }, 3500);
     return config;
   },
   (error) => Promise.reject(error)
 );
 
-// Response interceptor: handle token refresh
-api.interceptors.response.use(
-  (response) => response,
-  async (error) => {
-    const originalRequest = error.config;
+const clearWakeTimer = (config: any) => {
+  if (config?._wakeTimer) {
+    clearTimeout(config._wakeTimer);
+    config._wakeTimer = undefined;
+  }
+};
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+// Response interceptor: handle cold starts & token refresh
+api.interceptors.response.use(
+  (response) => {
+    clearWakeTimer(response.config);
+    useServerStatusStore.getState().setWakingUp(false);
+    return response;
+  },
+  async (error) => {
+    const originalRequest = error.config || {};
+    clearWakeTimer(originalRequest);
+
+    const status = error.response?.status;
+    const isColdStartError =
+      status === 502 ||
+      status === 503 ||
+      error.code === 'ECONNABORTED' ||
+      error.message === 'Network Error';
+
+    if (
+      isColdStartError &&
+      originalRequest.method?.toLowerCase() === 'get' &&
+      !originalRequest._wakeRetried
+    ) {
+      originalRequest._wakeRetried = true;
+      useServerStatusStore.getState().setWakingUp(true);
+      await new Promise((r) => setTimeout(r, 2500));
+      return api(originalRequest);
+    }
+
+    if (status === 401 && !originalRequest._retry) {
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject });

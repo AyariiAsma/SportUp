@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   ClubCreationPolicy,
   ClubPrivacy,
+  ClubType,
   ReportStatus,
   ReportTarget,
   SportActivityType,
@@ -48,10 +49,16 @@ export const adminCreateClubSchema = z.object({
   country: z.string().trim().max(100).optional(),
   sportType: z.nativeEnum(SportActivityType).default(SportActivityType.RUN),
   privacy: z.nativeEnum(ClubPrivacy).optional(),
+  type: z.nativeEnum(ClubType).optional(),
+  isOfficial: z.boolean().optional(),
   isPrivate: z.boolean().default(false),
 });
 
 export const adminUpdateClubSchema = adminCreateClubSchema.partial();
+
+export const adminMergeClubsSchema = z.object({
+  targetClubId: z.string().min(1, 'Target club is required'),
+});
 
 export const adminAssignClubAdminSchema = z.object({
   userId: z.string().min(1, 'User ID is required'),

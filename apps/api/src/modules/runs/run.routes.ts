@@ -2,11 +2,20 @@ import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma/client';
 import { enqueueFollowerNotifications } from '../../lib/jobs';
 import { pointsService } from '../points/points.service';
+import { evaluateMilestoneBadges } from '../../lib/retentionHelpers';
+import { canDispatchPushToUser, sendExpoPushBatch } from '../../lib/push';
+import { parseActivityUploadPayload } from '../../lib/zipImport';
+import { getUserEntitlement } from '../../lib/entitlements';
+import {
+  canViewActivity,
+  applyActivityRoutePrivacy,
+} from '../../lib/privacyHelpers';
 import {
   syncActivitySchema,
   updateActivitySchema,
   activityQuerySchema,
   importGpxSchema,
+  importActivityFileSchema,
   exportToGpx,
   parseGpx,
   haversineDistance,
@@ -18,6 +27,8 @@ import {
   LocationPoint,
   ActivitySplit,
   SportActivityType,
+  ParsedImportedActivity,
+  FREE_HISTORY_WINDOW_DAYS,
 } from '@sportup/shared';
 
 export async function runRoutes(app: FastifyInstance) {
@@ -110,6 +121,7 @@ export async function runRoutes(app: FastifyInstance) {
           isManual: body.isManual,
           sourceDevice: body.sourceDevice,
           notes: body.notes ?? null,
+          hideMap: body.hideMap,
           route: body.route,
           splits: body.splits,
         },
@@ -293,13 +305,24 @@ export async function runRoutes(app: FastifyInstance) {
 
       for (const uc of activeChallenges) {
         let addedVal = 0;
-        if (uc.challenge.type === 'MONTHLY_DISTANCE' || uc.challenge.type === 'SINGLE_ACTIVITY_DISTANCE') {
+        if (uc.challenge.type === 'MONTHLY_DISTANCE') {
           addedVal = distanceKm;
+        } else if (uc.challenge.type === 'SINGLE_ACTIVITY_DISTANCE') {
+          addedVal = distanceKm >= uc.challenge.targetValue ? uc.challenge.targetValue : distanceKm;
         } else if (uc.challenge.type === 'ELEVATION_GAIN') {
           addedVal = body.elevationGainM || 0;
+        } else if (uc.challenge.type === 'WEEKLY_STREAK') {
+          // Matches 5K streak or activity count challenges
+          const requires5k = uc.challenge.title.toLowerCase().includes('5k');
+          if (!requires5k || distanceKm >= 5) {
+            addedVal = 1;
+          }
         }
 
-        const newProg = uc.progress + addedVal;
+        const newProg =
+          uc.challenge.type === 'SINGLE_ACTIVITY_DISTANCE'
+            ? Math.max(uc.progress, addedVal)
+            : uc.progress + addedVal;
         const reached = newProg >= uc.challenge.targetValue;
         await prisma.userChallenge.update({
           where: { id: uc.id },
@@ -333,10 +356,37 @@ export async function runRoutes(app: FastifyInstance) {
               data: { challengeId: uc.challengeId },
             },
           });
+
+          const pushPerm = await canDispatchPushToUser(prisma, userId, 'notifyChallenges');
+          if (pushPerm.allowed && pushPerm.expoPushToken) {
+            sendExpoPushBatch([
+              {
+                to: pushPerm.expoPushToken,
+                title: 'Challenge Completed! 🏆',
+                body: `You completed "${uc.challenge.title}"!`,
+                data: { type: 'CHALLENGE_COMPLETED', challengeId: uc.challengeId },
+                sound: 'default',
+              },
+            ]).catch(() => {});
+          }
         }
       }
     } catch (err) {
       app.log.warn({ err }, 'Challenge progress update error');
+    }
+
+    // ─── Evaluate Automatic Milestone Badges ──────────────────
+    let newBadges: Array<{ badgeKey: string; title: string; description: string }> = [];
+    if (body.status === 'COMPLETED') {
+      try {
+        newBadges = await evaluateMilestoneBadges(prisma, userId, {
+          id: runSession.id,
+          distanceKm,
+          startTime: runSession.startTime,
+        });
+      } catch (err) {
+        app.log.warn({ err }, 'Milestone badge evaluation error');
+      }
     }
 
     // ─── Calculate & Record Per-Sport Points ──────────────────
@@ -352,28 +402,37 @@ export async function runRoutes(app: FastifyInstance) {
       data: runSession,
       matchedEffortsCount,
       newPersonalRecords: newPRs,
+      newBadges,
       pointsAwarded: pointsResult?.scoring.totalPoints ?? 0,
       pointsBreakdown: pointsResult?.scoring ?? null,
       isDuplicate: false,
     });
   });
 
-  // ─── 2. List User Activities (Paginated + Filtered) ─────
+  // ─── 2. List User Activities (Paginated + Filtered, 90d Free / Unlimited Pro) ─────
   app.get('/my-runs', async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const query = activityQuerySchema.parse(request.query);
     const { page, limit, sportType, startDate, endDate } = query;
     const skip = (page - 1) * limit;
 
+    const entitlement = await getUserEntitlement(prisma, userId);
+    const cutoffDate = new Date(Date.now() - FREE_HISTORY_WINDOW_DAYS * 86_400_000);
+
     const where: any = { userId };
     if (sportType) where.sportType = sportType;
-    if (startDate || endDate) {
+    if (startDate || endDate || !entitlement.isPremium) {
       where.startTime = {};
       if (startDate) where.startTime.gte = new Date(startDate);
       if (endDate) where.startTime.lte = new Date(endDate);
+      if (!entitlement.isPremium) {
+        if (!where.startTime.gte || where.startTime.gte < cutoffDate) {
+          where.startTime.gte = cutoffDate;
+        }
+      }
     }
 
-    const [activities, total, aggregateStats] = await Promise.all([
+    const [activities, total, olderCount, aggregateStats] = await Promise.all([
       prisma.runSession.findMany({
         where,
         skip,
@@ -410,6 +469,15 @@ export async function runRoutes(app: FastifyInstance) {
         },
       }),
       prisma.runSession.count({ where }),
+      entitlement.isPremium
+        ? Promise.resolve(0)
+        : prisma.runSession.count({
+            where: {
+              userId,
+              ...(sportType ? { sportType } : {}),
+              startTime: { lt: cutoffDate },
+            },
+          }),
       prisma.runSession.aggregate({
         where: { userId },
         _sum: {
@@ -427,6 +495,10 @@ export async function runRoutes(app: FastifyInstance) {
     return reply.status(200).send({
       success: true,
       data: activities,
+      isPremium: entitlement.isPremium,
+      historyTruncated: !entitlement.isPremium && olderCount > 0,
+      hiddenOlderCount: entitlement.isPremium ? 0 : olderCount,
+      freeWindowDays: FREE_HISTORY_WINDOW_DAYS,
       pagination: {
         page,
         limit,
@@ -500,12 +572,21 @@ export async function runRoutes(app: FastifyInstance) {
       return reply.status(404).send({ success: false, message: 'Activity not found' });
     }
 
-    // Visibility / privacy check
-    if (activity.visibility === 'ONLY_ME' && activity.userId !== currentUserId) {
+    // Visibility / privacy check (ONLY_ME + FOLLOWERS)
+    if (!(await canViewActivity(prisma, activity, currentUserId))) {
       return reply.status(403).send({ success: false, message: 'This activity is private' });
     }
 
-    return reply.status(200).send({ success: true, data: activity });
+    const sanitized = await applyActivityRoutePrivacy(prisma, activity, currentUserId);
+    const kudosList = activity.kudos || [];
+    return reply.status(200).send({
+      success: true,
+      data: {
+        ...sanitized,
+        kudosCount: kudosList.length,
+        hasKudos: kudosList.some((k) => k.userId === currentUserId),
+      },
+    });
   });
 
   // ─── 4. Upload / attach photos to activity ──────────────
@@ -542,6 +623,7 @@ export async function runRoutes(app: FastifyInstance) {
         id: true,
         userId: true,
         visibility: true,
+        hideMap: true,
         title: true,
         sportType: true,
         startTime: true,
@@ -553,11 +635,16 @@ export async function runRoutes(app: FastifyInstance) {
       return reply.status(404).send({ success: false, message: 'Activity not found' });
     }
 
-    if (activity.visibility === 'ONLY_ME' && activity.userId !== currentUserId) {
+    if (!(await canViewActivity(prisma, activity, currentUserId))) {
       return reply.status(403).send({ success: false, message: 'Unauthorized access to private activity' });
     }
 
-    const routePoints = (activity.route as unknown as LocationPoint[]) || [];
+    if (activity.hideMap && activity.userId !== currentUserId) {
+      return reply.status(403).send({ success: false, message: 'Route map is hidden by the owner' });
+    }
+
+    const sanitized = await applyActivityRoutePrivacy(prisma, activity, currentUserId);
+    const routePoints = (sanitized.route as unknown as LocationPoint[]) || [];
     const gpxXml = exportToGpx({
       title: activity.title,
       sportType: activity.sportType,
@@ -571,19 +658,12 @@ export async function runRoutes(app: FastifyInstance) {
     return reply.send(gpxXml);
   });
 
-  // ─── 5. Import GPX File as Activity ──────────────────────
-  app.post('/import-gpx', async (request, reply) => {
-    const { id: userId } = request.user as { id: string };
-    const body = importGpxSchema.parse(request.body);
-
-    const parsed = parseGpx(body.gpxXml);
-    if (parsed.points.length < 2) {
-      return reply.status(400).send({
-        success: false,
-        message: 'Invalid GPX file: route must contain at least 2 trackpoints',
-      });
-    }
-
+  // ─── Helper to persist parsed GPX/TCX/FIT route cleanly ──
+  async function persistImportedParsedActivity(
+    userId: string,
+    parsed: ParsedImportedActivity,
+    options: { title?: string; sportType?: SportActivityType; sourceDevice: string }
+  ) {
     const altitudes = parsed.points.map((p) => p.altitude);
     const { gainM, lossM } = calculateElevationGainLoss(altitudes);
 
@@ -591,14 +671,14 @@ export async function runRoutes(app: FastifyInstance) {
     const durationSec = parsed.durationSec;
     const avgPaceSec = distanceKm > 0 ? Math.round(durationSec / distanceKm) : 0;
     const avgSpeedKmh = durationSec > 0 ? parseFloat((distanceKm / (durationSec / 3600)).toFixed(2)) : 0;
+    const sportType = options.sportType ?? parsed.sportType;
 
     const calories = calculateCalories({
-      sportType: body.sportType,
+      sportType,
       distanceKm,
       durationSec,
     });
 
-    // Build splits every 1 km
     const splits: ActivitySplit[] = [];
     let splitStartIdx = 0;
     let accumulatedDistM = 0;
@@ -611,7 +691,10 @@ export async function runRoutes(app: FastifyInstance) {
       accumulatedDistM += d;
 
       if (accumulatedDistM >= currentKm * 1000) {
-        const splitDurationSec = Math.max(1, Math.round((curr.timestamp - parsed.points[splitStartIdx].timestamp) / 1000));
+        const splitDurationSec = Math.max(
+          1,
+          Math.round((curr.timestamp - parsed.points[splitStartIdx].timestamp) / 1000)
+        );
         splits.push({
           km: currentKm,
           timeSec: splitDurationSec,
@@ -628,8 +711,8 @@ export async function runRoutes(app: FastifyInstance) {
     const activity = await prisma.$transaction(async (tx) => {
       const session = await tx.runSession.create({
         data: {
-          title: body.title || 'Imported GPX Activity',
-          sportType: body.sportType as any,
+          title: options.title || parsed.title || `Imported ${parsed.format} Activity`,
+          sportType: sportType as any,
           userId,
           startTime: new Date(parsed.startTime),
           endTime: new Date(parsed.endTime),
@@ -643,7 +726,7 @@ export async function runRoutes(app: FastifyInstance) {
           elevationLossM: lossM,
           calories,
           isManual: false,
-          sourceDevice: 'GPX File Import',
+          sourceDevice: options.sourceDevice,
           route: parsed.points as any,
           splits: splits as any,
         },
@@ -663,8 +746,40 @@ export async function runRoutes(app: FastifyInstance) {
     try {
       pointsResult = await pointsService.recordActivityPoints(activity.id, undefined, { notify: true });
     } catch (err) {
-      app.log.warn({ err }, 'GPX points calculation error');
+      app.log.warn({ err }, 'Imported activity points calculation error');
     }
+
+    try {
+      await evaluateMilestoneBadges(prisma, userId, {
+        id: activity.id,
+        distanceKm,
+        startTime: activity.startTime,
+      });
+    } catch (err) {
+      app.log.warn({ err }, 'Imported activity milestone badge error');
+    }
+
+    return { activity, pointsResult };
+  }
+
+  // ─── 5. Import GPX File as Activity ──────────────────────
+  app.post('/import-gpx', async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const body = importGpxSchema.parse(request.body);
+
+    const parsed = parseGpx(body.gpxXml);
+    if (parsed.points.length < 2) {
+      return reply.status(400).send({
+        success: false,
+        message: 'Invalid GPX file: route must contain at least 2 trackpoints',
+      });
+    }
+
+    const { activity, pointsResult } = await persistImportedParsedActivity(
+      userId,
+      { ...parsed, sportType: body.sportType, format: 'GPX' },
+      { title: body.title || 'Imported GPX Activity', sportType: body.sportType, sourceDevice: 'GPX File Import' }
+    );
 
     return reply.status(201).send({
       success: true,
@@ -672,6 +787,71 @@ export async function runRoutes(app: FastifyInstance) {
       pointsAwarded: pointsResult?.scoring.totalPoints ?? 0,
       pointsBreakdown: pointsResult?.scoring ?? null,
       message: 'GPX activity successfully imported',
+    });
+  });
+
+  // ─── 5b. Import GPX / TCX / FIT / Strava Export ZIP ─────
+  app.post('/import-file', { bodyLimit: 10 * 1024 * 1024 }, async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const body = importActivityFileSchema.parse(request.body);
+
+    const buffer = Buffer.from(body.contentBase64, 'base64');
+    if (buffer.length === 0) {
+      return reply.status(400).send({ success: false, message: 'Decoded file is empty' });
+    }
+
+    let parsedList: ParsedImportedActivity[];
+    try {
+      parsedList = parseActivityUploadPayload(body.filename, buffer, body.format);
+    } catch (err: any) {
+      return reply.status(400).send({
+        success: false,
+        message: err?.message || 'Failed to parse activity file',
+      });
+    }
+
+    const valid = parsedList.filter((p) => p.points.length >= 2);
+    if (valid.length === 0) {
+      return reply.status(400).send({
+        success: false,
+        message: 'No valid GPS trackpoints (minimum 2 points) found in upload',
+      });
+    }
+
+    const importedActivities = [];
+    let totalPointsAwarded = 0;
+
+    for (const item of valid) {
+      // Prevent accidental double import of exact same timestamp + distance
+      const existing = await prisma.runSession.findFirst({
+        where: {
+          userId,
+          startTime: new Date(item.startTime),
+          distanceKm: item.distanceKm,
+        },
+        select: { id: true },
+      });
+      if (existing) continue;
+
+      const { activity, pointsResult } = await persistImportedParsedActivity(userId, item, {
+        title: valid.length === 1 ? body.title || item.title : item.title,
+        sportType: body.sportType,
+        sourceDevice: `${item.format} Import`,
+      });
+      importedActivities.push(activity);
+      totalPointsAwarded += pointsResult?.scoring.totalPoints ?? 0;
+    }
+
+    return reply.status(201).send({
+      success: true,
+      data: importedActivities[0] ?? null,
+      importedCount: importedActivities.length,
+      activities: importedActivities,
+      pointsAwarded: totalPointsAwarded,
+      message:
+        importedActivities.length === 0
+          ? 'Activities were already imported previously'
+          : `Imported ${importedActivities.length} activit${importedActivities.length === 1 ? 'y' : 'ies'}`,
     });
   });
 
@@ -699,6 +879,7 @@ export async function runRoutes(app: FastifyInstance) {
           title: body.title ?? existing.title,
           notes: body.notes !== undefined ? body.notes : existing.notes,
           visibility: (body.visibility as any) ?? existing.visibility,
+          hideMap: body.hideMap !== undefined ? body.hideMap : existing.hideMap,
           sportId: body.sportId ?? existing.sportId,
           distanceKm: body.distanceKm ?? existing.distanceKm,
           durationSec: body.durationSec ?? existing.durationSec,

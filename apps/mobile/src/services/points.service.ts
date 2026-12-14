@@ -80,6 +80,8 @@ export interface SportLeaderboardEntry {
   points: number;
   level: SportLevel;
   progressPercent: number;
+  isAnonymous?: boolean;
+  isHidden?: boolean;
 }
 
 export interface SportLeaderboardResponse {
@@ -89,8 +91,12 @@ export interface SportLeaderboardResponse {
     total: number;
     limit: number;
     offset: number;
+    nextCursor?: string | null;
+    hasMore?: boolean;
+    nearMe?: boolean;
     period: 'week' | 'month' | 'all';
-    scope: 'global' | 'friends' | 'club';
+    scope: 'global' | 'city' | 'friends' | 'following' | 'club';
+    city?: string | null;
     sportId: string;
   };
 }
@@ -145,8 +151,11 @@ export const pointsService = {
   async getLeaderboard(params?: {
     sportId?: string;
     period?: 'week' | 'month' | 'all';
-    scope?: 'global' | 'friends' | 'club';
+    scope?: 'global' | 'city' | 'friends' | 'following' | 'club';
+    city?: string;
     clubId?: string;
+    nearMe?: boolean;
+    cursor?: string;
     limit?: number;
     offset?: number;
   }): Promise<SportLeaderboardResponse> {

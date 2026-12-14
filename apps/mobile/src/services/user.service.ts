@@ -53,4 +53,13 @@ export const userSearchService = {
     const response = await api.get<ApiResponse<UserProfile>>(`/users/${userId}`);
     return response.data.data;
   },
+
+  async exportMyData(): Promise<Record<string, unknown>> {
+    const response = await api.get('/users/me/export');
+    return response.data;
+  },
+
+  async deleteMyAccount(confirm: string): Promise<void> {
+    await api.delete('/users/me', { data: { confirm } });
+  },
 };

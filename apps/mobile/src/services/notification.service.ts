@@ -51,13 +51,13 @@ export const notificationService = {
     }
   },
 
-  async getSettings(): Promise<Record<string, boolean | string>> {
-    const res = await api.get<ApiResponse<Record<string, boolean | string>>>('/notifications/settings');
+  async getSettings(): Promise<Record<string, boolean | string | number>> {
+    const res = await api.get<ApiResponse<Record<string, boolean | string | number>>>('/notifications/settings');
     return res.data.data;
   },
 
-  async updateSettings(patch: NotificationSettingsInput): Promise<Record<string, boolean | string>> {
-    const res = await api.patch<ApiResponse<Record<string, boolean | string>>>('/notifications/settings', patch);
+  async updateSettings(patch: NotificationSettingsInput): Promise<Record<string, boolean | string | number>> {
+    const res = await api.patch<ApiResponse<Record<string, boolean | string | number>>>('/notifications/settings', patch);
     return res.data.data;
   },
 };

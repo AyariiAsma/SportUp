@@ -1,5 +1,5 @@
 import { View, Text, StyleSheet, TouchableOpacity, Alert, Platform } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { createEventSchema, type CreateEventInput, Difficulty, getSportConfig } from '@sportup/shared';
@@ -18,6 +18,7 @@ import { useAuthStore } from '../../../src/stores/auth.store';
 
 export default function CreateEventScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ templateTitle?: string }>();
   const { user } = useAuthStore();
   const { latitude, longitude, city: userCity } = useLocationStore();
   const [isLoading, setIsLoading] = useState(false);
@@ -34,8 +35,8 @@ export default function CreateEventScreen() {
   const { control, handleSubmit, formState: { errors }, setValue, watch, trigger, reset } = useForm<CreateEventInput>({
     resolver: zodResolver(createEventSchema),
     defaultValues: {
-      title: '',
-      description: '',
+      title: params.templateTitle || '',
+      description: params.templateTitle ? 'Friendly community session open to all paces!' : '',
       sportId: '',
       difficulty: Difficulty.BEGINNER,
       maxParticipants: 10,
@@ -517,6 +518,29 @@ export default function CreateEventScreen() {
                 </Text>
               </TouchableOpacity>
             ))}
+          </View>
+
+          <Text style={[styles.sectionTitle, { marginTop: 14 }]}>Repeat Schedule</Text>
+          <View style={styles.difficultyRow}>
+            {([
+              { value: undefined, label: 'One-time' },
+              { value: 'WEEKLY', label: 'Weekly' },
+              { value: 'BIWEEKLY', label: 'Biweekly' },
+              { value: 'MONTHLY', label: 'Monthly' },
+            ] as const).map((opt) => {
+              const active = watch('recurrenceRule') === opt.value;
+              return (
+                <TouchableOpacity
+                  key={opt.label}
+                  style={[styles.difficultyBtn, active && styles.difficultyBtnActive]}
+                  onPress={() => setValue('recurrenceRule', opt.value as any)}
+                >
+                  <Text style={[styles.difficultyText, active && styles.difficultyTextActive]} numberOfLines={1}>
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
         </View>
       )}

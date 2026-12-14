@@ -15,6 +15,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../../../src/theme';
 import { analyticsService, DashboardResponse } from '../../../src/services/analytics.service';
+import { billingService } from '../../../src/services/billing.service';
+import { WeeklyRecapCard } from '../../../src/components/common/WeeklyRecapCard';
 import { formatPace } from '@sportup/shared';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -112,6 +114,24 @@ export default function AnalyticsScreen() {
     staleTime: 5 * 60 * 1000,
   });
 
+  const { data: weeklyRecap } = useQuery({
+    queryKey: ['weekly-recap'],
+    queryFn: () => analyticsService.getWeeklyRecap(),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const { data: billingStatus } = useQuery({
+    queryKey: ['billing-status'],
+    queryFn: () => billingService.getStatus(),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const { data: premiumInsights } = useQuery({
+    queryKey: ['analytics-premium-insights'],
+    queryFn: () => analyticsService.getPremiumInsights(),
+    enabled: Boolean(billingStatus?.isPremium),
+  });
+
   return (
     <SafeAreaView style={styles.container}>
       {/* Header */}
@@ -158,6 +178,14 @@ export default function AnalyticsScreen() {
           }
           contentContainerStyle={styles.scrollContent}
         >
+          {/* Weekly Recap */}
+          {weeklyRecap && (
+            <WeeklyRecapCard
+              recap={weeklyRecap}
+              onPress={() => router.push('/(app)/profile/goals' as any)}
+            />
+          )}
+
           {/* KPI Grid */}
           <View style={styles.kpiGrid}>
             <KpiCard
@@ -256,6 +284,44 @@ export default function AnalyticsScreen() {
             </View>
           )}
 
+          {/* Optional SportUp Pro Insights (ACWR & Heatmap) */}
+          <View style={styles.card}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <Text style={[styles.cardTitle, { marginBottom: 0 }]}>ACWR & Personal Heatmap</Text>
+              <Text style={{ fontSize: 11, fontWeight: '800', color: '#FBBF24' }}>
+                {billingStatus?.isPremium ? 'PRO ACTIVE' : 'OPTIONAL PRO'}
+              </Text>
+            </View>
+            {billingStatus?.isPremium && premiumInsights ? (
+              <View style={{ gap: 6 }}>
+                <Text style={{ color: theme.colors.text, fontSize: 13, fontWeight: '700' }}>
+                  ACWR Ratio: {premiumInsights.acwrRatio} ({premiumInsights.acwrZone.replace('_', ' ')})
+                </Text>
+                <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
+                  Acute 7d Load: {premiumInsights.acuteLoad} · Chronic Weekly Avg: {premiumInsights.chronicWeeklyAvg} ·{' '}
+                  {premiumInsights.heatmapPoints.length} GPS heatmap points indexed
+                </Text>
+              </View>
+            ) : (
+              <TouchableOpacity
+                onPress={() => router.push('/(app)/premium' as any)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  backgroundColor: 'rgba(255, 90, 54, 0.12)',
+                  padding: 12,
+                  borderRadius: 12,
+                }}
+              >
+                <Text style={{ color: theme.colors.primary, fontSize: 12, fontWeight: '700', flex: 1 }}>
+                  Unlock 28-day ACWR load, full multi-year heatmap & custom routes
+                </Text>
+                <Ionicons name="chevron-forward" size={16} color={theme.colors.primary} />
+              </TouchableOpacity>
+            )}
+          </View>
+
           {data?.summary.totalWorkouts === 0 && (
             <View style={styles.emptyCard}>
               <Ionicons name="fitness-outline" size={48} color={theme.colors.textMuted} />
@@ -279,7 +345,15 @@ export default function AnalyticsScreen() {
               onPress={() => router.push('/(app)/profile/goals')}
             >
               <Ionicons name="flag-outline" size={20} color={theme.colors.secondary} />
-              <Text style={styles.actionLabel}>Training Goals</Text>
+              <Text style={styles.actionLabel}>Goals & Streaks</Text>
+              <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.actionRow}
+              onPress={() => router.push('/(app)/challenges' as any)}
+            >
+              <Ionicons name="medal-outline" size={20} color="#F59E0B" />
+              <Text style={styles.actionLabel}>Challenges & Badges</Text>
               <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
             </TouchableOpacity>
             <TouchableOpacity
@@ -288,6 +362,14 @@ export default function AnalyticsScreen() {
             >
               <Ionicons name="list-outline" size={20} color={theme.colors.tertiary} />
               <Text style={styles.actionLabel}>Activity History</Text>
+              <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.actionRow}
+              onPress={() => router.push('/(app)/routes/builder' as any)}
+            >
+              <Ionicons name="map-outline" size={20} color={theme.colors.primary} />
+              <Text style={styles.actionLabel}>Custom Route Builder (Pro)</Text>
               <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
             </TouchableOpacity>
           </View>

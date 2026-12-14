@@ -11,6 +11,7 @@ export type JoinRequestStatus = z.infer<typeof JoinRequestStatusEnum>;
 
 export const createPartnerRequestSchema = z.object({
   sportId: z.string().min(1, 'Sport is required'),
+  clubId: z.string().min(1).optional(),
   title: z.string().min(3, 'Title must be at least 3 characters').max(150),
   description: z.string().max(2000).optional(),
   scheduledAt: z.string().datetime(),
@@ -25,6 +26,7 @@ export const createPartnerRequestSchema = z.object({
 
 export const partnerQuerySchema = z.object({
   sportId: z.string().optional(),
+  clubId: z.string().optional(),
   level: PartnerLevelEnum.optional(),
   status: PartnerRequestStatusEnum.optional(),
   lat: z.coerce.number().min(-90).max(90).optional(),

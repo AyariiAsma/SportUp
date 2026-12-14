@@ -8,5 +8,6 @@ export * from './utils/segmentMatching';
 export * from './utils/partnerMatching';
 export * from './utils/mentions';
 export * from './utils/chatPermissions';
+export * from './utils/activityImport';
 
 

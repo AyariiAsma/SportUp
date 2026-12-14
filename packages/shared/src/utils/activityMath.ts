@@ -131,6 +131,104 @@ export function calculateElevationGainLoss(
   };
 }
 
+export interface IncrementalElevationState {
+  gainM: number;
+  lossM: number;
+  lastValidAlt: number | null;
+  accumulatedDiff: number;
+}
+
+/**
+ * Updates elevation gain/loss in O(1) per GPS point using hysteresis thresholding.
+ */
+export function stepIncrementalElevation(
+  state: IncrementalElevationState,
+  altitude: number | null | undefined,
+  thresholdM: number = 2.5
+): IncrementalElevationState {
+  if (altitude == null || isNaN(altitude)) return state;
+  if (state.lastValidAlt == null) {
+    return { ...state, lastValidAlt: altitude };
+  }
+
+  const diff = altitude - state.lastValidAlt;
+  if (diff >= thresholdM) {
+    return {
+      gainM: state.gainM + diff,
+      lossM: state.lossM,
+      lastValidAlt: altitude,
+      accumulatedDiff: 0,
+    };
+  }
+  if (diff <= -thresholdM) {
+    return {
+      gainM: state.gainM,
+      lossM: state.lossM + Math.abs(diff),
+      lastValidAlt: altitude,
+      accumulatedDiff: 0,
+    };
+  }
+  return {
+    ...state,
+    accumulatedDiff: diff,
+  };
+}
+
+export interface PrivacyZoneCircle {
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+}
+
+/**
+ * Checks whether a coordinate falls inside any configured privacy zone circle.
+ */
+export function isPointInPrivacyZone(
+  lat: number,
+  lng: number,
+  zones: PrivacyZoneCircle[]
+): boolean {
+  for (const zone of zones) {
+    if (haversineDistance(lat, lng, zone.lat, zone.lng) <= zone.radiusMeters) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Trims start and end route points that lie inside any user privacy zone.
+ * Preserves distance/stats while preventing sensitive origin/destination coordinates from leaking.
+ */
+export function trimRouteWithPrivacyZones(
+  route: LocationPoint[],
+  zones: PrivacyZoneCircle[]
+): LocationPoint[] {
+  if (!route.length || !zones.length) return route;
+
+  let startIdx = 0;
+  while (
+    startIdx < route.length &&
+    isPointInPrivacyZone(route[startIdx].latitude, route[startIdx].longitude, zones)
+  ) {
+    startIdx += 1;
+  }
+
+  let endIdx = route.length - 1;
+  while (
+    endIdx >= startIdx &&
+    isPointInPrivacyZone(route[endIdx].latitude, route[endIdx].longitude, zones)
+  ) {
+    endIdx -= 1;
+  }
+
+  if (startIdx > endIdx) {
+    return [];
+  }
+
+  return route.slice(startIdx, endIdx + 1);
+}
+
 /**
  * Estimates energy expenditure (calories burned) using ACSM Metabolic Equations (METs).
  */

@@ -1,7 +1,14 @@
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma/client';
-import { minScoreForLevel, updateProfileSchema } from '@sportup/shared';
+import {
+  minScoreForLevel,
+  updateProfileSchema,
+  deleteAccountSchema,
+  scorePartnerMatch,
+} from '@sportup/shared';
 import { buildRank } from '../rank/rank.service';
+import { deleteUserAndRelatedData } from '../../lib/userDeletion';
+import { syncUserPreferredSportsAndCommunities } from '../../lib/sportCommunitySync';
 
 // Helper: build full user profile with running stats
 async function buildUserProfile(userId: string, currentUserId?: string | null) {
@@ -122,6 +129,113 @@ export async function userRoutes(app: FastifyInstance) {
     return reply.send({ success: true, data: profile });
   });
 
+  // ─── Onboarding 60s Welcome Suggestions ────────────────
+
+  app.get('/me/welcome-suggestions', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const { id } = request.user as { id: string };
+    const { city: queryCity } = request.query as { city?: string };
+
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        city: true,
+        lat: true,
+        lng: true,
+        runningLevel: true,
+        preferredSports: true,
+        preferredSportsList: { select: { sportId: true } },
+      },
+    });
+    if (!user) {
+      return reply.status(404).send({ success: false, message: 'User not found' });
+    }
+
+    const sportIds = Array.from(
+      new Set([...(user.preferredSports || []), ...user.preferredSportsList.map((s) => s.sportId)])
+    );
+    const city = queryCity?.trim() || user.city?.trim() || null;
+
+    const [candidatePartners, eventsRaw, clubsRaw] = await Promise.all([
+      prisma.partnerRequest.findMany({
+        where: {
+          authorId: { not: id },
+          status: 'OPEN',
+          ...(sportIds.length > 0 ? { sportId: { in: sportIds } } : {}),
+        },
+        include: {
+          author: { select: { id: true, name: true, username: true, avatar: true, runningLevel: true } },
+          sport: true,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 25,
+      }),
+      prisma.event.findMany({
+        where: {
+          status: { in: ['PUBLISHED', 'UPCOMING'] },
+          startAt: { gte: new Date() },
+          ...(city ? { city: { equals: city, mode: 'insensitive' } } : {}),
+          ...(sportIds.length > 0 ? { sportId: { in: sportIds } } : {}),
+        },
+        include: {
+          sport: true,
+          organizer: { select: { id: true, name: true, username: true, avatar: true } },
+          _count: { select: { participants: { where: { status: 'CONFIRMED' } } } },
+        },
+        orderBy: { startAt: 'asc' },
+        take: 3,
+      }),
+      prisma.club.findMany({
+        where: {
+          ...(sportIds.length > 0 ? { sportId: { in: sportIds } } : {}),
+          ...(city ? { OR: [{ city: { equals: city, mode: 'insensitive' } }, { type: 'SPORT_COMMUNITY' }] } : {}),
+        },
+        include: {
+          sport: true,
+          members: { where: { userId: id }, select: { status: true } },
+          _count: { select: { members: { where: { status: 'ACTIVE' } } } },
+        },
+        orderBy: [{ type: 'desc' }, { memberCount: 'desc' }],
+        take: 2,
+      }),
+    ]);
+
+    const partners = candidatePartners
+      .map((p) => {
+        const { score, distanceKm } = scorePartnerMatch(
+          {
+            id: p.id,
+            sportId: p.sportId,
+            level: p.level,
+            lat: p.lat,
+            lng: p.lng,
+            metadata: (p.metadata as Record<string, unknown>) ?? null,
+          },
+          { preferredSportIds: sportIds, level: user.runningLevel, lat: user.lat, lng: user.lng }
+        );
+        return { ...p, matchScore: score, distanceKm };
+      })
+      .sort((a, b) => b.matchScore - a.matchScore)
+      .slice(0, 3);
+
+    return reply.send({
+      success: true,
+      data: {
+        city,
+        partners,
+        events: eventsRaw.map((e) => ({
+          ...e,
+          participantCount: e._count.participants,
+        })),
+        clubs: clubsRaw.map((c) => ({
+          ...c,
+          memberCount: c._count.members,
+          isMember: c.members[0]?.status === 'ACTIVE',
+        })),
+      },
+    });
+  });
+
   // ─── Update Own Profile ────────────────────────────────
 
   app.patch('/me', { preHandler: [app.authenticate] }, async (request, reply) => {
@@ -137,15 +251,11 @@ export async function userRoutes(app: FastifyInstance) {
       }
     }
 
-    const { preferredSportIds, ...restBody } = body;
+    const { preferredSportIds, preferredSports, ...restBody } = body;
     const data: Record<string, unknown> = { ...restBody };
     const rawAvatar = (request.body as any)?.avatar;
     if (rawAvatar !== undefined) {
       data.avatar = rawAvatar;
-    }
-
-    if (preferredSportIds) {
-      data.preferredSports = preferredSportIds;
     }
 
     if (body.runningLevel) {
@@ -155,23 +265,136 @@ export async function userRoutes(app: FastifyInstance) {
 
     await prisma.user.update({ where: { id }, data });
 
-    if (preferredSportIds) {
-      await prisma.$transaction([
-        prisma.userPreferredSport.deleteMany({ where: { userId: id } }),
-        ...(preferredSportIds.length > 0
-          ? [
-              prisma.userPreferredSport.createMany({
-                data: preferredSportIds.map((sportId) => ({ userId: id, sportId })),
-                skipDuplicates: true,
-              }),
-            ]
-          : []),
-      ]);
+    const requestedSports = preferredSportIds ?? preferredSports;
+    if (requestedSports) {
+      await syncUserPreferredSportsAndCommunities(prisma, id, requestedSports);
     }
 
     const profile = await buildUserProfile(id, id);
     return reply.send({ success: true, data: profile });
   });
+
+  // ─── Export Own Personal Data ──────────────────────────
+
+  app.get(
+    '/me/export',
+    {
+      preHandler: [app.authenticate],
+      config: { rateLimit: { max: 5, timeWindow: '15 minutes' } },
+    },
+    async (request, reply) => {
+      const { id } = request.user as { id: string };
+      const [
+        user,
+        settings,
+        privacyZones,
+        runSessions,
+        posts,
+        comments,
+        clubs,
+        events,
+        pointsTransactions,
+      ] = await Promise.all([
+        prisma.user.findUnique({
+          where: { id },
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            username: true,
+            bio: true,
+            city: true,
+            region: true,
+            country: true,
+            runningLevel: true,
+            preferredSports: true,
+            totalDistanceKm: true,
+            rankScore: true,
+            createdAt: true,
+          },
+        }),
+        prisma.userSettings.findUnique({ where: { userId: id } }),
+        prisma.privacyZone.findMany({ where: { userId: id } }),
+        prisma.runSession.findMany({
+          where: { userId: id },
+          orderBy: { startTime: 'desc' },
+          take: 500,
+        }),
+        prisma.post.findMany({
+          where: { authorId: id },
+          orderBy: { createdAt: 'desc' },
+          take: 500,
+        }),
+        prisma.comment.findMany({
+          where: { authorId: id },
+          orderBy: { createdAt: 'desc' },
+          take: 500,
+        }),
+        prisma.clubMember.findMany({
+          where: { userId: id },
+          include: { club: { select: { id: true, name: true, slug: true } } },
+        }),
+        prisma.eventParticipant.findMany({
+          where: { userId: id },
+          include: { event: { select: { id: true, title: true, startAt: true } } },
+        }),
+        prisma.pointsTransaction.findMany({
+          where: { userId: id },
+          orderBy: { createdAt: 'desc' },
+          take: 500,
+        }),
+      ]);
+
+      if (!user) {
+        return reply.status(404).send({ success: false, message: 'User not found' });
+      }
+
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        profile: user,
+        settings,
+        privacyZones,
+        runSessions,
+        posts,
+        comments,
+        clubs,
+        events,
+        pointsTransactions,
+      };
+
+      reply.header('Content-Type', 'application/json; charset=utf-8');
+      reply.header('Content-Disposition', 'attachment; filename="sportup-data-export.json"');
+      return reply.send(payload);
+    }
+  );
+
+  // ─── Permanently Delete Own Account ──────────────────────
+
+  app.delete(
+    '/me',
+    {
+      preHandler: [app.authenticate],
+      config: { rateLimit: { max: 5, timeWindow: '1 hour' } },
+    },
+    async (request, reply) => {
+      const { id } = request.user as { id: string };
+      deleteAccountSchema.parse(request.body);
+
+      const existing = await prisma.user.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+      if (!existing) {
+        return reply.status(404).send({ success: false, message: 'User not found' });
+      }
+
+      await prisma.$transaction(async (tx) => {
+        await deleteUserAndRelatedData(tx, id);
+      });
+
+      return reply.send({ success: true, message: 'Account permanently deleted' });
+    }
+  );
 
   // ─── Get Public Profile ────────────────────────────────
 

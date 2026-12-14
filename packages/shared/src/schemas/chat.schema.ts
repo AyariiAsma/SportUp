@@ -15,6 +15,7 @@ export const createGroupChatSchema = z.object({
 
 export const sendMessageSchema = z
   .object({
+    clientMessageId: z.string().max(80).optional(),
     text: z.string().max(4000).optional(),
     imageUrl: z.string().max(1000).optional(),
     sharedEventId: z.string().optional(),

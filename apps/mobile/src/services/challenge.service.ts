@@ -4,7 +4,15 @@ import {
   ChallengeQueryInput,
   ChallengeType,
   SportActivityType,
+  BadgeProgressItem,
 } from '@sportup/shared';
+
+export interface BadgesSummaryResponse {
+  badges: BadgeProgressItem[];
+  pointsLedgerTotal: number;
+  pointsThisWeek: number;
+  pointsBreakdownByType: Array<{ type: string; points: number }>;
+}
 
 export interface ChallengeItem {
   id: string;
@@ -48,6 +56,11 @@ export const challengeService = {
 
   async joinChallenge(id: string): Promise<{ message: string }> {
     const res = await api.post(`/challenges/${id}/join`);
+    return res.data.data;
+  },
+
+  async getBadgesSummary(): Promise<BadgesSummaryResponse> {
+    const res = await api.get('/challenges/badges');
     return res.data.data;
   },
 };

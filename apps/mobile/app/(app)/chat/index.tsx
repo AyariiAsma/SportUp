@@ -20,6 +20,8 @@ import { resolveMediaUrl } from '../../../src/services/post.service';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { Button } from '../../../src/components/common/Button';
 import { AppTextInput } from '../../../src/components/common/AppTextInput';
+import { UnreadBadge } from '../../../src/components/common/UnreadBadge';
+import { useUnreadStore } from '../../../src/stores/unread.store';
 
 export default function ChatListScreen() {
   const router = useRouter();
@@ -50,10 +52,16 @@ export default function ChatListScreen() {
         }`
       : 'No messages yet';
 
+    const markConversationReadOptimistic = useUnreadStore.getState().markConversationReadOptimistic;
+    const isUnread = item.unreadCount > 0;
+
     return (
       <TouchableOpacity
         style={styles.row}
-        onPress={() => router.push(`/(app)/chat/${item.id}` as any)}
+        onPress={() => {
+          if (isUnread) markConversationReadOptimistic(item.id);
+          router.push(`/(app)/chat/${item.id}` as any);
+        }}
         activeOpacity={0.85}
       >
         <View style={styles.avatar}>
@@ -83,21 +91,18 @@ export default function ChatListScreen() {
             {item.muted && (
               <Ionicons name="volume-mute" size={14} color={theme.colors.textMuted} />
             )}
-            <Text style={styles.time}>
+            <Text style={[styles.time, isUnread && { color: theme.colors.primary, fontWeight: '800' }]}>
               {formatDistanceToNow(new Date(item.updatedAt), { addSuffix: false })}
             </Text>
           </View>
           <View style={styles.rowBottom}>
-            <Text style={styles.preview} numberOfLines={1}>
+            <Text style={[styles.preview, isUnread && { color: theme.colors.text, fontWeight: '700' }]} numberOfLines={1}>
               {preview}
             </Text>
-            {item.unreadCount > 0 && (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>
-                  {item.unreadCount > 99 ? '99+' : item.unreadCount}
-                </Text>
-              </View>
-            )}
+            <UnreadBadge
+              count={item.unreadCount}
+              style={{ position: 'relative', top: 0, right: 0, left: 0 }}
+            />
           </View>
         </View>
       </TouchableOpacity>

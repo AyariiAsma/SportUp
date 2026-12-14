@@ -1,9 +1,11 @@
 import crypto from 'crypto';
 import { FastifyInstance } from 'fastify';
+import { deleteUserAndRelatedData } from '../../lib/userDeletion';
 import {
   ClubCreationRequestStatus,
   ClubMemberStatus,
   ClubRole,
+  ClubType,
   NotificationType,
   Prisma,
   UserRole,
@@ -15,7 +17,10 @@ import {
   adminClubQuerySchema,
   adminCreateClubSchema,
   adminCreateSportSchema,
+  adminFeedbackQuerySchema,
   adminForcePasswordResetSchema,
+  adminGrantPremiumSchema,
+  adminMergeClubsSchema,
   adminRecalculatePointsSchema,
   adminReportQuerySchema,
   adminReviewClubRequestSchema,
@@ -28,10 +33,12 @@ import {
   adminVoidPointsSchema,
   calculateActivityPoints,
   normalizeSportScoringId,
+  updateFeedbackStatusSchema,
 } from '@sportup/shared';
 import { prisma } from '../../prisma/client';
 import { requireAdmin, writeAuditLog } from '../../lib/requireAdmin';
 import { getMailDiagnosticStatus, sendPasswordResetEmail } from '../../lib/mailer';
+import { ensureOfficialSportCommunity } from '../../lib/sportCommunitySync';
 import {
   generateUniqueClubSlug,
   getClubCreationPolicy,
@@ -435,17 +442,7 @@ export async function adminRoutes(app: FastifyInstance) {
     }
 
     await prisma.$transaction(async (tx) => {
-      // Remove relations that lack cascading FK before deleting user
-      await tx.report.deleteMany({ where: { reporterId: id } });
-      await tx.comment.deleteMany({ where: { authorId: id } });
-      await tx.like.deleteMany({ where: { userId: id } });
-      await tx.follow.deleteMany({ where: { OR: [{ followerId: id }, { followingId: id }] } });
-      await tx.notification.deleteMany({ where: { userId: id } });
-      await tx.userSettings.deleteMany({ where: { userId: id } });
-      await tx.post.deleteMany({ where: { authorId: id } });
-      await tx.eventParticipant.deleteMany({ where: { userId: id } });
-      await tx.event.deleteMany({ where: { organizerId: id } });
-      await tx.user.delete({ where: { id } });
+      await deleteUserAndRelatedData(tx, id);
 
       await writeAuditLog(
         {
@@ -528,6 +525,8 @@ export async function adminRoutes(app: FastifyInstance) {
         data: {
           name: body.name,
           slug,
+          type: (body.type as ClubType) ?? ClubType.LOCAL_CLUB,
+          isOfficial: body.isOfficial ?? body.type === ClubType.SPORT_COMMUNITY,
           description: body.description,
           coverUrl: body.coverUrl,
           avatarUrl: body.avatarUrl,
@@ -653,6 +652,83 @@ export async function adminRoutes(app: FastifyInstance) {
     });
 
     return reply.send({ success: true, message: 'Club deleted' });
+  });
+
+  app.post('/clubs/:id/merge', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id: sourceId } = request.params as { id: string };
+    const body = adminMergeClubsSchema.parse(request.body);
+
+    if (sourceId === body.targetClubId) {
+      return reply.status(400).send({
+        success: false,
+        message: 'Source and target clubs must be different',
+      });
+    }
+
+    const [source, target] = await Promise.all([
+      prisma.club.findUnique({ where: { id: sourceId } }),
+      prisma.club.findUnique({ where: { id: body.targetClubId } }),
+    ]);
+    if (!source || !target) {
+      return reply.status(404).send({ success: false, message: 'Club not found' });
+    }
+
+    const mergedTarget = await prisma.$transaction(async (tx) => {
+      const [sourceMembers, targetMembers] = await Promise.all([
+        tx.clubMember.findMany({ where: { clubId: sourceId } }),
+        tx.clubMember.findMany({ where: { clubId: target.id } }),
+      ]);
+      const targetUserSet = new Set(targetMembers.map((m) => m.userId));
+
+      for (const m of sourceMembers) {
+        if (!targetUserSet.has(m.userId)) {
+          await tx.clubMember.create({
+            data: {
+              clubId: target.id,
+              userId: m.userId,
+              role: m.role === ClubRole.OWNER ? ClubRole.MEMBER : m.role,
+              status: m.status,
+              joinedAt: m.joinedAt,
+            },
+          });
+        }
+      }
+
+      await Promise.all([
+        tx.clubPost.updateMany({ where: { clubId: sourceId }, data: { clubId: target.id } }),
+        tx.event.updateMany({ where: { clubId: sourceId }, data: { clubId: target.id } }),
+        tx.post.updateMany({ where: { clubId: sourceId }, data: { clubId: target.id } }),
+        tx.challenge.updateMany({ where: { clubId: sourceId }, data: { clubId: target.id } }),
+        tx.partnerRequest.updateMany({ where: { clubId: sourceId }, data: { clubId: target.id } }),
+      ]);
+
+      await tx.club.delete({ where: { id: sourceId } });
+
+      const activeCount = await tx.clubMember.count({
+        where: { clubId: target.id, status: ClubMemberStatus.ACTIVE },
+      });
+      const updatedTarget = await tx.club.update({
+        where: { id: target.id },
+        data: { memberCount: activeCount },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'MERGE_CLUBS',
+          targetType: 'CLUB',
+          targetId: target.id,
+          before: { sourceClub: source, targetClub: target },
+          after: updatedTarget,
+        },
+        tx
+      );
+
+      return updatedTarget;
+    });
+
+    return reply.send({ success: true, data: mergedTarget });
   });
 
   app.post('/clubs/:id/admins', async (request, reply) => {
@@ -939,6 +1015,8 @@ export async function adminRoutes(app: FastifyInstance) {
           isActive: body.isActive,
         },
       });
+
+      await ensureOfficialSportCommunity(tx, sport);
 
       await writeAuditLog(
         {
@@ -1446,5 +1524,127 @@ export async function adminRoutes(app: FastifyInstance) {
         },
       },
     });
+  });
+
+  // ─── Feedback & Bug Report Admin Inbox ───────────────────
+
+  app.get('/feedback', async (request, reply) => {
+    const query = adminFeedbackQuerySchema.parse(request.query);
+    const skip = (query.page - 1) * query.limit;
+
+    const where: Prisma.AppFeedbackWhereInput = {};
+    if (query.status) where.status = query.status;
+    if (query.category) where.category = query.category;
+
+    const [total, items] = await Promise.all([
+      prisma.appFeedback.count({ where }),
+      prisma.appFeedback.findMany({
+        where,
+        skip,
+        take: query.limit,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          user: { select: { id: true, name: true, username: true, email: true } },
+        },
+      }),
+    ]);
+
+    return reply.send({
+      success: true,
+      data: {
+        items,
+        pagination: {
+          page: query.page,
+          limit: query.limit,
+          total,
+          totalPages: Math.ceil(total / query.limit),
+        },
+      },
+    });
+  });
+
+  app.patch('/feedback/:id', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+    const body = updateFeedbackStatusSchema.parse(request.body);
+
+    const existing = await prisma.appFeedback.findUnique({ where: { id } });
+    if (!existing) {
+      return reply.status(404).send({ success: false, message: 'Feedback item not found' });
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.appFeedback.update({
+        where: { id },
+        data: {
+          status: body.status,
+          adminNotes: body.adminNotes !== undefined ? body.adminNotes : existing.adminNotes,
+        },
+      });
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'UPDATE_FEEDBACK_STATUS',
+          targetType: 'FEEDBACK',
+          targetId: id,
+          before: { status: existing.status, adminNotes: existing.adminNotes },
+          after: { status: next.status, adminNotes: next.adminNotes },
+        },
+        tx
+      );
+      return next;
+    });
+
+    return reply.send({ success: true, data: updated });
+  });
+
+  // ─── Complimentary Optional Premium Grant / Revoke ───────
+  app.post('/users/:id/premium', async (request, reply) => {
+    const admin = request.adminUser;
+    const { id } = request.params as { id: string };
+    const body = adminGrantPremiumSchema.parse(request.body);
+
+    const target = await prisma.user.findUnique({ where: { id }, select: { id: true } });
+    if (!target) {
+      return reply.status(404).send({ success: false, message: 'User not found' });
+    }
+
+    const existing = await prisma.userSubscription.findUnique({ where: { userId: id } });
+    const nextExpires = body.expiresAt ? new Date(body.expiresAt) : null;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const sub = await tx.userSubscription.upsert({
+        where: { userId: id },
+        create: {
+          userId: id,
+          tier: body.tier,
+          provider: body.tier === 'PREMIUM' ? 'ADMIN_GRANT' : 'NONE',
+          entitlementId: body.tier === 'PREMIUM' ? 'pro' : null,
+          expiresAt: body.tier === 'PREMIUM' ? nextExpires : null,
+          willRenew: false,
+        },
+        update: {
+          tier: body.tier,
+          provider: body.tier === 'PREMIUM' ? 'ADMIN_GRANT' : 'NONE',
+          entitlementId: body.tier === 'PREMIUM' ? 'pro' : null,
+          expiresAt: body.tier === 'PREMIUM' ? nextExpires : null,
+          willRenew: false,
+        },
+      });
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: body.tier === 'PREMIUM' ? 'GRANT_PREMIUM' : 'REVOKE_PREMIUM',
+          targetType: 'USER',
+          targetId: id,
+          before: existing ? { tier: existing.tier, provider: existing.provider } : { tier: 'FREE' },
+          after: { tier: sub.tier, provider: sub.provider, reason: body.reason },
+        },
+        tx
+      );
+      return sub;
+    });
+
+    return reply.send({ success: true, data: updated });
   });
 }

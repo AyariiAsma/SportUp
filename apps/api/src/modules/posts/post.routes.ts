@@ -17,6 +17,10 @@ import {
   buildPublicClubVisibilityCondition,
   canViewPrivateClubContent,
 } from '../../lib/clubHelpers';
+import {
+  canViewActivity,
+  buildActivityPostVisibilityCondition,
+} from '../../lib/privacyHelpers';
 
 export async function postRoutes(app: FastifyInstance) {
   // ─── Feed ──────────────────────────────────────────────
@@ -35,7 +39,10 @@ export async function postRoutes(app: FastifyInstance) {
 
     const where: any = { isPublic: true };
     if (clubId) where.clubId = clubId;
-    where.AND = [buildPublicClubVisibilityCondition(currentUserId)];
+    where.AND = [
+      buildPublicClubVisibilityCondition(currentUserId),
+      buildActivityPostVisibilityCondition(currentUserId),
+    ];
     if (sportId) {
       const resolvedSport = await resolveSportByIdOrName(prisma, sportId);
       where.sportId = resolvedSport ? resolvedSport.id : sportId;
@@ -290,6 +297,7 @@ export async function postRoutes(app: FastifyInstance) {
           select: { id: true, name: true, username: true, avatar: true },
         },
         club: { select: { id: true, name: true, slug: true, privacy: true, isPrivate: true } },
+        runSession: { select: { id: true, userId: true, visibility: true } },
         media: true,
         tags: {
           include: {
@@ -308,6 +316,13 @@ export async function postRoutes(app: FastifyInstance) {
       return reply.status(403).send({
         success: false,
         message: 'Must be an active club member to view private club post',
+      });
+    }
+
+    if (post.runSession && !(await canViewActivity(prisma, post.runSession, currentUserId))) {
+      return reply.status(403).send({
+        success: false,
+        message: 'Must follow this athlete to view followers-only activity posts',
       });
     }
 

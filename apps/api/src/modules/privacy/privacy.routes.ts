@@ -2,7 +2,7 @@ import { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { prisma } from '../../prisma/client';
 import {
   createPrivacyZoneSchema,
-  updatePrivacyZoneSchema,
+  privacySettingsSchema,
 } from '@sportup/shared';
 
 export const privacyRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
@@ -69,5 +69,42 @@ export const privacyRoutes: FastifyPluginAsync = async (fastify: FastifyInstance
       success: true,
       data: { message: 'Privacy zone deleted' },
     });
+  });
+
+  const SETTINGS_SELECT = {
+    userId: true,
+    defaultActivityVisibility: true,
+    autoPrivacyZone: true,
+    showOnlineStatus: true,
+    locationSharingMode: true,
+    showOnLeaderboard: true,
+    leaderboardAlias: true,
+  } as const;
+
+  // ─── 4. Get Privacy & Default Activity Settings ─────────
+  fastify.get('/settings', async (request, reply) => {
+    await request.jwtVerify();
+    const { id: userId } = request.user as { id: string };
+    const settings = await prisma.userSettings.upsert({
+      where: { userId },
+      update: {},
+      create: { userId },
+      select: SETTINGS_SELECT,
+    });
+    return reply.send({ success: true, data: settings });
+  });
+
+  // ─── 5. Update Privacy & Default Activity Settings ──────
+  fastify.patch('/settings', async (request, reply) => {
+    await request.jwtVerify();
+    const { id: userId } = request.user as { id: string };
+    const body = privacySettingsSchema.parse(request.body);
+    const settings = await prisma.userSettings.upsert({
+      where: { userId },
+      update: body,
+      create: { userId, ...body },
+      select: SETTINGS_SELECT,
+    });
+    return reply.send({ success: true, data: settings });
   });
 };

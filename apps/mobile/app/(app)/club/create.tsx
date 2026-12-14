@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -7,10 +7,10 @@ import {
   Alert,
   ScrollView,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
-import { ClubPrivacy } from '@sportup/shared';
+import { ClubPrivacy, ClubType } from '@sportup/shared';
 import { theme } from '../../../src/theme';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { clubService } from '../../../src/services/club.service';
@@ -25,14 +25,15 @@ const PRIVACY_OPTIONS: { value: ClubPrivacy; label: string; hint: string }[] = [
 
 export default function CreateOrRequestClubScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ defaultSportId?: string; defaultCity?: string }>();
   const qc = useQueryClient();
   const { user } = useAuthStore();
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [sportId, setSportId] = useState<string>('');
-  const [city, setCity] = useState('');
+  const [sportId, setSportId] = useState<string>(params.defaultSportId || '');
+  const [city, setCity] = useState(params.defaultCity || user?.city || '');
   const [region, setRegion] = useState('');
   const [privacy, setPrivacy] = useState<ClubPrivacy>(ClubPrivacy.OPEN);
   const [avatarUrl, setAvatarUrl] = useState('');
@@ -43,15 +44,35 @@ export default function CreateOrRequestClubScreen() {
     queryFn: () => sportService.getSports(),
   });
 
+  const { data: policyData } = useQuery({
+    queryKey: ['clubs', 'policy-check'],
+    queryFn: () => clubService.exploreClubs({ limit: 1 }),
+  });
+  const policy = policyData?.clubCreationPolicy ?? 'LOCAL_CLUBS_OPEN';
+  const canCreateDirectly = isSuperAdmin || policy === 'LOCAL_CLUBS_OPEN';
+
+  const { data: suggestion } = useQuery({
+    queryKey: ['clubs', 'suggest', sportId, city.trim()],
+    queryFn: () => clubService.suggestLocalClub(sportId, city.trim()),
+    enabled: Boolean(sportId && city.trim().length >= 2),
+  });
+
   const { data: myRequests = [], refetch: refetchMyRequests } = useQuery({
     queryKey: ['clubs', 'my-requests'],
     queryFn: () => clubService.getMyClubRequests(),
-    enabled: !isSuperAdmin,
+    enabled: !canCreateDirectly,
   });
+
+  useEffect(() => {
+    if (suggestion && !suggestion.exists && !name.trim()) {
+      setName(suggestion.suggestedName);
+    }
+  }, [suggestion?.suggestedName, suggestion?.exists]);
 
   const submitMutation = useMutation({
     mutationFn: async () => {
       const payload = {
+        type: ClubType.LOCAL_CLUB,
         name: name.trim(),
         description: description.trim() || undefined,
         sportId: sportId || undefined,
@@ -61,14 +82,14 @@ export default function CreateOrRequestClubScreen() {
         avatarUrl: avatarUrl.trim() || undefined,
         coverUrl: coverUrl.trim() || undefined,
       };
-      if (isSuperAdmin) {
+      if (canCreateDirectly) {
         return clubService.createClub(payload);
       }
       return clubService.requestClub(payload);
     },
     onSuccess: (res: any) => {
       qc.invalidateQueries({ queryKey: ['clubs'] });
-      if (isSuperAdmin) {
+      if (canCreateDirectly) {
         Alert.alert('Club Created', `"${name.trim()}" is now live.`, [
           { text: 'View Club', onPress: () => router.replace(`/(app)/club/${res.data?.id || ''}` as any) },
         ]);
@@ -97,7 +118,7 @@ export default function CreateOrRequestClubScreen() {
             <Ionicons name="arrow-back" size={22} color={theme.colors.text} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>
-            {isSuperAdmin ? 'Create Club' : 'Request a Club'}
+            {canCreateDirectly ? 'Create Local Club' : 'Request a Club'}
           </Text>
           <View style={{ width: 38 }} />
         </View>
@@ -110,9 +131,12 @@ export default function CreateOrRequestClubScreen() {
             onPress: () => router.back(),
           }}
           primaryButton={{
-            title: isSuperAdmin ? 'Create Club' : 'Submit Request',
+            title: canCreateDirectly ? 'Create Club' : 'Submit Request',
             isLoading: submitMutation.isPending,
-            disabled: name.trim().length < 3 || submitMutation.isPending,
+            disabled:
+              name.trim().length < 3 ||
+              (canCreateDirectly && !isSuperAdmin && (!sportId || !city.trim())) ||
+              submitMutation.isPending,
             onPress: () => submitMutation.mutate(),
           }}
         />
@@ -123,9 +147,24 @@ export default function CreateOrRequestClubScreen() {
         <Text style={styles.policyText}>
           {isSuperAdmin
             ? 'As SUPER_ADMIN, this club will be created immediately and you will be its Owner.'
-            : 'Club creation is moderated by admins. Submit details below and we will notify you once approved.'}
+            : canCreateDirectly
+              ? 'Create a local club for your sport & city (limit 3 local clubs per user). You become the Club Admin.'
+              : 'Club creation is moderated by admins. Submit details below and we will notify you once approved.'}
         </Text>
       </View>
+
+      {suggestion && !suggestion.exists && (
+        <TouchableOpacity
+          style={styles.suggestBanner}
+          onPress={() => setName(suggestion.suggestedName)}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="sparkles" size={16} color={theme.colors.primary} />
+          <Text style={styles.suggestText}>
+            Be the first in {suggestion.city}! Tap to use "{suggestion.suggestedName}"
+          </Text>
+        </TouchableOpacity>
+      )}
 
       <AppTextInput
         label="Club Name *"
@@ -260,6 +299,19 @@ const styles = StyleSheet.create({
     padding: 12,
     marginBottom: 16,
   },
+  suggestBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255,107,53,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,107,53,0.3)',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  suggestText: { flex: 1, color: theme.colors.text, fontSize: 12, fontWeight: '600' },
   policyText: { flex: 1, color: theme.colors.textSecondary, fontSize: 12, lineHeight: 17 },
   sectionLabel: {
     fontSize: 13,

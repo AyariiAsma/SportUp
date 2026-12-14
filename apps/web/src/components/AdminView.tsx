@@ -31,7 +31,7 @@ import {
   setAdminApiBaseUrl,
 } from '../utils/adminApi';
 
-type AdminSection = 'dashboard' | 'users' | 'clubs' | 'sports' | 'reports' | 'audit';
+type AdminSection = 'dashboard' | 'users' | 'clubs' | 'sports' | 'reports' | 'feedback' | 'audit';
 
 export const AdminView: React.FC = () => {
   const [sessionUser, setSessionUser] = useState<AdminSessionUser | null>(null);
@@ -98,6 +98,10 @@ export const AdminView: React.FC = () => {
   const [auditActionFilter, setAuditActionFilter] = useState('');
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
 
+  // Feedback Inbox
+  const [feedbackStatusFilter, setFeedbackStatusFilter] = useState('ALL');
+  const [feedbackItems, setFeedbackItems] = useState<any[]>([]);
+
   const notify = (msg: string, isError = false) => {
     if (isError) {
       setBannerError(msg);
@@ -163,6 +167,12 @@ export const AdminView: React.FC = () => {
           limit: 50,
         });
         setReports(res.reports || []);
+      } else if (target === 'feedback') {
+        const res = await adminApi.listFeedback({
+          status: feedbackStatusFilter === 'ALL' ? undefined : feedbackStatusFilter,
+          limit: 50,
+        });
+        setFeedbackItems(res.items || []);
       } else if (target === 'audit') {
         const res = await adminApi.listAuditLogs({
           action: auditActionFilter.trim() || undefined,
@@ -555,6 +565,7 @@ export const AdminView: React.FC = () => {
     { id: 'clubs', label: 'Clubs', icon: <Building2 className="w-4 h-4" /> },
     { id: 'sports', label: 'Sports Registry', icon: <Activity className="w-4 h-4" /> },
     { id: 'reports', label: 'Moderation', icon: <Flag className="w-4 h-4" /> },
+    { id: 'feedback', label: 'Feedback Inbox', icon: <Mail className="w-4 h-4" /> },
     { id: 'audit', label: 'Audit Log', icon: <FileText className="w-4 h-4" /> },
   ];
 
@@ -1212,6 +1223,83 @@ export const AdminView: React.FC = () => {
               </div>
             ))}
             {reports.length === 0 && <div className="text-sm text-gray-400">No reports found.</div>}
+          </div>
+        </div>
+      )}
+
+      {/* FEEDBACK INBOX */}
+      {section === 'feedback' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2 items-center">
+            {['ALL', 'NEW', 'IN_REVIEW', 'RESOLVED', 'CLOSED'].map((st) => (
+              <button
+                key={st}
+                onClick={() => {
+                  setFeedbackStatusFilter(st);
+                  setTimeout(() => loadSectionData('feedback'), 0);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                  feedbackStatusFilter === st
+                    ? 'bg-[#FF6B35] text-white'
+                    : 'bg-[#13263B] text-gray-300'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+          <div className="space-y-2">
+            {feedbackItems.map((fb) => (
+              <div
+                key={fb.id}
+                className="rounded-xl bg-[#13263B] border border-white/10 p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center space-x-2 text-xs">
+                    <span className="px-2 py-0.5 rounded bg-[#FF6B35]/20 text-[#FF6B35] font-bold">
+                      {fb.category}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-white/10 text-gray-200 font-semibold">
+                      {fb.status}
+                    </span>
+                    <span className="text-gray-400">
+                      {fb.user?.email || fb.userId} · {new Date(fb.createdAt).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="text-sm font-bold text-white">{fb.subject}</div>
+                  <div className="text-xs text-gray-300">{fb.message}</div>
+                  {fb.adminNotes && (
+                    <div className="text-xs text-emerald-300">Note: {fb.adminNotes}</div>
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    onClick={async () => {
+                      await adminApi.updateFeedback(fb.id, { status: 'IN_REVIEW' });
+                      notify('Marked IN_REVIEW');
+                      loadSectionData('feedback');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-white/10 text-xs text-gray-200"
+                  >
+                    In Review
+                  </button>
+                  <button
+                    onClick={async () => {
+                      const note = window.prompt('Optional reply shown to user:', fb.adminNotes || '') ?? undefined;
+                      await adminApi.updateFeedback(fb.id, { status: 'RESOLVED', adminNotes: note });
+                      notify('Feedback resolved');
+                      loadSectionData('feedback');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-500/20 text-xs text-emerald-200 font-semibold"
+                  >
+                    Resolve
+                  </button>
+                </div>
+              </div>
+            ))}
+            {feedbackItems.length === 0 && (
+              <div className="text-sm text-gray-400">No feedback tickets found.</div>
+            )}
           </div>
         </div>
       )}

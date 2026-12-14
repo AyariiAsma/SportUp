@@ -4,7 +4,6 @@ import {
   Text,
   StyleSheet,
   SafeAreaView,
-  FlatList,
   ActivityIndicator,
   Image,
   TouchableOpacity,
@@ -12,12 +11,15 @@ import {
   ScrollView,
   Modal,
 } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
+import { LeaderboardSkeleton } from '../../../src/components/common/Skeleton';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { format } from 'date-fns';
 import { SPORT_LIST, type SportLevel } from '@sportup/shared';
 import { pointsService, type SportLeaderboardEntry } from '../../../src/services/points.service';
+import { clubService } from '../../../src/services/club.service';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { resolveMediaUrl } from '../../../src/services/post.service';
 import { theme } from '../../../src/theme';
@@ -138,16 +140,29 @@ export default function LeaderboardScreen() {
 
   const [selectedSport, setSelectedSport] = useState<string>('all');
   const [period, setPeriod] = useState<'week' | 'month' | 'all'>('all');
-  const [scope, setScope] = useState<'global' | 'friends'>('global');
+  const [scope, setScope] = useState<'global' | 'city' | 'club' | 'following'>('global');
+  const [selectedClubId, setSelectedClubId] = useState<string | undefined>(undefined);
+  const [nearMe, setNearMe] = useState(false);
   const [inspectUserId, setInspectUserId] = useState<string | null>(null);
 
+  const { data: myClubsData } = useQuery({
+    queryKey: ['clubs', 'me'],
+    queryFn: () => clubService.getMyClubs(),
+  });
+  const activeClubs = myClubsData?.activeClubs ?? [];
+
+  const activeClubId =
+    scope === 'club' ? selectedClubId || activeClubs[0]?.id : undefined;
+
   const { data, isLoading, refetch, isRefetching } = useQuery({
-    queryKey: ['points-leaderboard', selectedSport, period, scope],
+    queryKey: ['points-leaderboard', selectedSport, period, scope, activeClubId, nearMe],
     queryFn: () =>
       pointsService.getLeaderboard({
         sportId: selectedSport,
         period,
         scope,
+        clubId: activeClubId,
+        nearMe,
         limit: 100,
         offset: 0,
       }),
@@ -161,8 +176,9 @@ export default function LeaderboardScreen() {
   });
 
   const entries = data?.data ?? [];
-  const top3 = entries.slice(0, 3);
-  const rest = entries.length >= 3 ? entries.slice(3) : entries;
+  const showPodium = !nearMe && entries.length >= 3;
+  const top3 = showPodium ? entries.slice(0, 3) : [];
+  const rest = showPodium ? entries.slice(3) : entries;
   const myRank = data?.myRank;
 
   return (
@@ -250,34 +266,67 @@ export default function LeaderboardScreen() {
             ))}
           </View>
 
-          <View style={styles.segmented}>
-            {(
-              [
-                { id: 'global', label: 'Global' },
-                { id: 'friends', label: 'Following' },
-              ] as const
-            ).map((s) => (
-              <TouchableOpacity
-                key={s.id}
-                onPress={() => setScope(s.id)}
-                style={[styles.segBtn, scope === s.id && styles.segBtnActive]}
-              >
-                <Text style={[styles.segText, scope === s.id && styles.segTextActive]}>
-                  {s.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+            <View style={styles.segmented}>
+              {(
+                [
+                  { id: 'global', label: 'Global' },
+                  { id: 'city', label: user?.city ? `City (${user.city})` : 'City' },
+                  { id: 'club', label: 'Club' },
+                  { id: 'following', label: 'Following' },
+                ] as const
+              ).map((s) => (
+                <TouchableOpacity
+                  key={s.id}
+                  onPress={() => setScope(s.id)}
+                  style={[styles.segBtn, scope === s.id && styles.segBtnActive]}
+                >
+                  <Text style={[styles.segText, scope === s.id && styles.segTextActive]}>
+                    {s.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TouchableOpacity
+              onPress={() => setNearMe((v) => !v)}
+              style={[
+                styles.segBtn,
+                { borderRadius: 10, borderWidth: 1, borderColor: nearMe ? theme.colors.primary : 'rgba(255,255,255,0.1)' },
+                nearMe && styles.segBtnActive,
+              ]}
+            >
+              <Text style={[styles.segText, nearMe && styles.segTextActive]}>Near Me</Text>
+            </TouchableOpacity>
+          </ScrollView>
         </View>
+        {scope === 'club' && activeClubs.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.sportChipsRow}
+          >
+            {activeClubs.map((c) => {
+              const chosen = (activeClubId || activeClubs[0]?.id) === c.id;
+              return (
+                <TouchableOpacity
+                  key={c.id}
+                  onPress={() => setSelectedClubId(c.id)}
+                  style={[styles.sportChip, chosen && styles.sportChipActive]}
+                >
+                  <Text style={[styles.sportChipText, chosen && styles.sportChipTextActive]}>
+                    {c.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        )}
       </View>
 
       {isLoading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={theme.colors.primary} />
-          <Text style={styles.loadingText}>Loading rankings…</Text>
-        </View>
+        <LeaderboardSkeleton />
       ) : (
-        <FlatList
+        <FlashList
           data={rest}
           keyExtractor={(item) => item.id}
           renderItem={({ item }) => (
@@ -288,7 +337,7 @@ export default function LeaderboardScreen() {
             />
           )}
           ListHeaderComponent={
-            top3.length >= 3 ? (
+            showPodium ? (
               <View style={styles.podiumRow}>
                 <PodiumCard
                   entry={top3[1]}
@@ -339,7 +388,7 @@ export default function LeaderboardScreen() {
           <Text style={styles.pinnedRankNum}>#{myRank.rank}</Text>
           <View style={{ flex: 1 }}>
             <Text style={styles.pinnedName} numberOfLines={1}>
-              {myRank.name} (You)
+              {myRank.name} (You){myRank.isHidden ? ' · Hidden' : ''}
             </Text>
             <Text style={styles.pinnedSub}>
               {LEVEL_LABEL[myRank.level]} · Tap for your breakdown

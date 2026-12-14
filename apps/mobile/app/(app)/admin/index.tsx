@@ -77,6 +77,18 @@ export default function AdminDashboardScreen() {
       icon: 'document-text-outline' as const,
       route: '/(app)/admin/audit-log',
     },
+    {
+      title: 'Feedback Inbox',
+      subtitle: 'Review user bug reports & feature requests',
+      icon: 'mail-unread-outline' as const,
+      route: '/(app)/admin/feedback',
+    },
+    {
+      title: 'Store Launch Helpers',
+      subtitle: 'Screenshot checklist, ASO copy (EN/FR/AR) & legal URLs',
+      icon: 'rocket-outline' as const,
+      route: '/(app)/admin/store-checklist',
+    },
   ];
 
   return (

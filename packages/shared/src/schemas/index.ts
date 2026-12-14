@@ -110,6 +110,8 @@ export const createEventSchema = z.object({
   lng: z.number().min(-180).max(180).optional(),
   coverImage: z.string().url().optional(),
   videoUrl: z.string().url().optional(),
+  recurrenceRule: z.enum(['WEEKLY', 'BIWEEKLY', 'MONTHLY']).optional(),
+  occurrencesCount: z.coerce.number().int().min(1).max(8).optional(),
   metadata: z.record(z.unknown()).optional(),
   routeCoordinates: z.array(z.object({
     lat: z.number().min(-90).max(90),
@@ -121,6 +123,11 @@ export const updateEventSchema = createEventSchema.partial();
 
 export const markAttendanceSchema = z.object({
   attendance: z.nativeEnum(AttendanceStatus),
+});
+
+export const runningLateSchema = z.object({
+  minutesLate: z.coerce.number().int().min(1).max(120).default(10),
+  message: z.string().trim().max(200).optional(),
 });
 
 export const routePointSchema = z.object({
@@ -236,5 +243,10 @@ export * from './partner.schema';
 export * from './notification.schema';
 export * from './chat.schema';
 export * from './admin.schema';
+export * from './telemetry.schema';
+export * from './leaderboard.schema';
+export * from './beacon.schema';
+export * from './growth.schema';
+export * from './billing.schema';
 
 export { RunningLevel };

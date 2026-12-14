@@ -9,8 +9,10 @@ import {
   Alert,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
+import { File } from 'expo-file-system';
 import { theme } from '../../../src/theme';
 import { activityService } from '../../../src/services/activity.service';
 import {
@@ -47,9 +49,47 @@ const FILTER_SPORTS = [
 
 export default function RunHistoryScreen() {
   const router = useRouter();
+  const qc = useQueryClient();
   const [selectedSport, setSelectedSport] = useState<SportActivityType | undefined>(undefined);
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const [isExportingId, setIsExportingId] = useState<string | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+
+  const handleImportActivityFile = async () => {
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: ['*/*'],
+        copyToCacheDirectory: true,
+      });
+      if (picked.canceled || !picked.assets?.[0]) return;
+      const asset = picked.assets[0];
+      setIsImporting(true);
+
+      const fileObj = new File(asset.uri);
+      const base64 = await fileObj.base64();
+      const res = await activityService.importActivityFile({
+        filename: asset.name || 'activity.gpx',
+        format: 'auto',
+        contentBase64: base64,
+        sportType: selectedSport,
+      });
+
+      qc.invalidateQueries({ queryKey: ['my-runs'] });
+      qc.invalidateQueries({ queryKey: ['analytics-dashboard'] });
+      qc.invalidateQueries({ queryKey: ['challenges-badges'] });
+      Alert.alert(
+        'Import Complete',
+        `${res.message}${res.pointsAwarded ? ` (+${res.pointsAwarded} pts)` : ''}`
+      );
+    } catch (err: any) {
+      Alert.alert(
+        'Import Failed',
+        err?.response?.data?.message || err?.message || 'Could not parse GPX, TCX, FIT, or ZIP file.'
+      );
+    } finally {
+      setIsImporting(false);
+    }
+  };
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['my-runs', selectedSport],
@@ -106,9 +146,33 @@ export default function RunHistoryScreen() {
           <Ionicons name="arrow-back" size={26} color={theme.colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>Activity History</Text>
-        <TouchableOpacity onPress={() => router.push('/(app)/run/live')} style={styles.addBtn}>
-          <Ionicons name="add" size={26} color={theme.colors.primary} />
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <TouchableOpacity
+            onPress={handleImportActivityFile}
+            disabled={isImporting}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+              backgroundColor: 'rgba(255, 90, 54, 0.14)',
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: 999,
+            }}
+          >
+            {isImporting ? (
+              <ActivityIndicator size="small" color={theme.colors.primary} />
+            ) : (
+              <Ionicons name="cloud-upload-outline" size={16} color={theme.colors.primary} />
+            )}
+            <Text style={{ color: theme.colors.primary, fontSize: 12, fontWeight: '700' }}>
+              Import
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => router.push('/(app)/run/live')} style={styles.addBtn}>
+            <Ionicons name="add" size={26} color={theme.colors.primary} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Summary KPI Cards */}
@@ -179,6 +243,14 @@ export default function RunHistoryScreen() {
             onPress={() => router.push('/(app)/run/live')}
           >
             <Text style={styles.startRunBtnText}>Record Workout</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.startRunBtn, { backgroundColor: theme.colors.surface, marginTop: 8, borderWidth: 1, borderColor: theme.colors.primary }]}
+            onPress={handleImportActivityFile}
+          >
+            <Text style={[styles.startRunBtnText, { color: theme.colors.primary }]}>
+              Import GPX / FIT / TCX / Strava ZIP
+            </Text>
           </TouchableOpacity>
         </View>
       ) : (
@@ -281,6 +353,32 @@ export default function RunHistoryScreen() {
               </TouchableOpacity>
             );
           })}
+          {data?.historyTruncated && (
+            <TouchableOpacity
+              onPress={() => router.push('/(app)/premium' as any)}
+              style={{
+                backgroundColor: 'rgba(255, 90, 54, 0.12)',
+                borderRadius: 14,
+                padding: 14,
+                marginTop: 8,
+                borderWidth: 1,
+                borderColor: 'rgba(255, 90, 54, 0.35)',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <Ionicons name="time-outline" size={20} color={theme.colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: theme.colors.text, fontSize: 13, fontWeight: '700' }}>
+                  Showing last {data.freeWindowDays ?? 90} days ({data.hiddenOlderCount} older activities saved)
+                </Text>
+                <Text style={{ color: theme.colors.primary, fontSize: 11, fontWeight: '700', marginTop: 2 }}>
+                  Unlock Unlimited History with SportUp Pro →
+                </Text>
+              </View>
+            </TouchableOpacity>
+          )}
           <View style={{ height: 40 }} />
         </ScrollView>
       )}

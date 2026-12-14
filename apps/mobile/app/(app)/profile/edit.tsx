@@ -2,7 +2,7 @@ import { View, Text, StyleSheet, Alert, TouchableOpacity, Image } from 'react-na
 import { useRouter } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { updateProfileSchema, type UpdateProfileInput } from '@sportup/shared';
+import { updateProfileSchema, type UpdateProfileInput, type Sport } from '@sportup/shared';
 import * as ImagePicker from 'expo-image-picker';
 import { useQueryClient } from '@tanstack/react-query';
 import { theme } from '../../../src/theme';
@@ -11,6 +11,7 @@ import { AddressSelector } from '../../../src/components/common/AddressSelector'
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { authService } from '../../../src/services/auth.service';
 import { mediaService } from '../../../src/services/media.service';
+import { sportService } from '../../../src/services/sport.service';
 import { resolveMediaUrl } from '../../../src/services/post.service';
 import { api } from '../../../src/services/api';
 import { useEffect, useState } from 'react';
@@ -24,10 +25,24 @@ export default function EditProfileScreen() {
   const [avatarUri, setAvatarUri] = useState<string | null>(
     user?.avatar ? resolveMediaUrl(user.avatar) : null
   );
+  const [sports, setSports] = useState<Sport[]>([]);
+  const [selectedSportIds, setSelectedSportIds] = useState<string[]>(
+    user?.preferredSports || []
+  );
 
   useEffect(() => {
     authService.getMe().catch(() => {/* silent */});
+    sportService
+      .getSports()
+      .then((list) => setSports(list.filter((s) => s.name !== 'general')))
+      .catch(() => {});
   }, []);
+
+  const togglePreferredSport = (sportId: string) => {
+    setSelectedSportIds((prev) =>
+      prev.includes(sportId) ? prev.filter((id) => id !== sportId) : [...prev, sportId]
+    );
+  };
 
   const pickAvatar = async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -80,6 +95,7 @@ export default function EditProfileScreen() {
         city: data.city ?? '',
         locality: data.locality ?? '',
         avatar: updatedAvatar,
+        preferredSportIds: selectedSportIds,
       };
 
       const response = await api.patch('/users/me', payload);
@@ -91,6 +107,7 @@ export default function EditProfileScreen() {
       queryClient.invalidateQueries({ queryKey: ['profile'] });
       queryClient.invalidateQueries({ queryKey: ['feed'] });
       queryClient.invalidateQueries({ queryKey: ['leaderboard'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs'] });
 
       Alert.alert('Success', 'Profile updated successfully!', [
         { text: 'OK', onPress: () => router.back() }
@@ -221,6 +238,31 @@ export default function EditProfileScreen() {
             setValue('locality', newLocality, { shouldValidate: true });
           }}
         />
+
+        {sports.length > 0 && (
+          <View style={styles.sportsBlock}>
+            <Text style={styles.sportsLabel}>Preferred Sports</Text>
+            <Text style={styles.sportsHint}>
+              Picking a sport auto-joins its official SportUp community.
+            </Text>
+            <View style={styles.sportsRow}>
+              {sports.map((sp) => {
+                const active = selectedSportIds.includes(sp.id);
+                return (
+                  <TouchableOpacity
+                    key={sp.id}
+                    style={[styles.sportChip, active && styles.sportChipActive]}
+                    onPress={() => togglePreferredSport(sp.id)}
+                  >
+                    <Text style={[styles.sportChipText, active && styles.sportChipTextActive]}>
+                      {sp.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        )}
       </View>
     </FormScreen>
   );
@@ -245,6 +287,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: theme.spacing.xl,
   },
+  sportsBlock: { gap: 6, marginTop: 6 },
+  sportsLabel: { color: theme.colors.textSecondary, fontSize: 13, fontWeight: '700' },
+  sportsHint: { color: theme.colors.textMuted, fontSize: 11 },
+  sportsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+  sportChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9999,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  sportChipActive: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
+  sportChipText: { color: theme.colors.textSecondary, fontSize: 12 },
+  sportChipTextActive: { color: '#fff', fontWeight: '700' },
   avatarWrap: {
     position: 'relative',
     marginBottom: theme.spacing.xs,

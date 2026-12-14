@@ -337,4 +337,12 @@ export const adminApi = {
   async listAuditLogs(params?: { action?: string; targetType?: string; page?: number; limit?: number }) {
     return request('/admin/audit-logs', { query: params });
   },
+
+  async listFeedback(params?: { status?: string; category?: string; page?: number; limit?: number }) {
+    return request('/admin/feedback', { query: params });
+  },
+
+  async updateFeedback(id: string, body: { status: string; adminNotes?: string }) {
+    return request(`/admin/feedback/${id}`, { method: 'PATCH', body });
+  },
 };

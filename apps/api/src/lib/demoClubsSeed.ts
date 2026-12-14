@@ -5,7 +5,7 @@ export async function ensureDemoClubsSeeded(db: PrismaClient): Promise<number> {
   await db.appSetting.upsert({
     where: { key: 'clubCreationPolicy' },
     update: {},
-    create: { key: 'clubCreationPolicy', value: 'ADMIN_ONLY' },
+    create: { key: 'clubCreationPolicy', value: 'LOCAL_CLUBS_OPEN' },
   });
 
   const existingCount = await db.club.count({

@@ -21,6 +21,10 @@ export interface ActivitySummaryStats {
 export interface ActivityListResponse {
   success: boolean;
   data: any[];
+  isPremium?: boolean;
+  historyTruncated?: boolean;
+  hiddenOlderCount?: number;
+  freeWindowDays?: number;
   pagination: {
     page: number;
     limit: number;
@@ -36,7 +40,14 @@ export const activityService = {
    */
   async syncActivity(
     payload: SyncActivityInput
-  ): Promise<{ data: any; isDuplicate: boolean; pointsAwarded?: number; pointsBreakdown?: any }> {
+  ): Promise<{
+    data: any;
+    isDuplicate: boolean;
+    pointsAwarded?: number;
+    pointsBreakdown?: any;
+    newPersonalRecords?: Array<{ type: string; value: number; isNew: boolean }>;
+    newBadges?: Array<{ badgeKey: string; title: string; description: string }>;
+  }> {
     try {
       const response = await api.post('/runs/sync', payload);
       return {
@@ -44,6 +55,8 @@ export const activityService = {
         isDuplicate: Boolean(response.data.isDuplicate),
         pointsAwarded: response.data.pointsAwarded,
         pointsBreakdown: response.data.pointsBreakdown,
+        newPersonalRecords: response.data.newPersonalRecords ?? [],
+        newBadges: response.data.newBadges ?? [],
       };
     } catch (error) {
       // If network failure, queue locally for later sync
@@ -88,6 +101,28 @@ export const activityService = {
       sportType: sportType || SportActivityType.RUN,
     });
     return response.data.data;
+  },
+
+  /**
+   * Imports a .gpx, .tcx, .fit, or Strava .zip archive from base64 payload.
+   */
+  async importActivityFile(payload: {
+    filename: string;
+    format?: 'gpx' | 'tcx' | 'fit' | 'zip' | 'auto';
+    contentBase64: string;
+    title?: string;
+    sportType?: SportActivityType;
+  }): Promise<{
+    data: any;
+    importedCount: number;
+    pointsAwarded: number;
+    message: string;
+  }> {
+    const response = await api.post('/runs/import-file', {
+      ...payload,
+      format: payload.format || 'auto',
+    });
+    return response.data;
   },
 
   // ─── Offline Queue Management ────────────────────────────

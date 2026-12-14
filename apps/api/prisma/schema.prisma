@@ -124,6 +124,10 @@ model User {
   blocksInitiated     UserBlock[]          @relation("Blocker")
   blocksReceived      UserBlock[]          @relation("Blocked")
   pointsTransactions  PointsTransaction[]
+  liveBeacons         LiveBeacon[]
+  appFeedbacks        AppFeedback[]
+  subscription        UserSubscription?
+  customRoutes        CustomRoute[]
 
   @@map("users")
 }
@@ -232,10 +236,13 @@ model EventParticipant {
   status   ParticipantStatus @default(CONFIRMED)
 
   // Attendance — confirmed by the event organizer once the run happened
-  attendance       AttendanceStatus @default(PENDING)
-  attendanceAt     DateTime?
-  pointsAwarded    Int              @default(0)
-  distanceAwardedKm Float           @default(0)
+  attendance         AttendanceStatus @default(PENDING)
+  attendanceAt       DateTime?
+  pointsAwarded      Int              @default(0)
+  distanceAwardedKm  Float            @default(0)
+  isRunningLate      Boolean          @default(false)
+  runningLateMinutes Int?
+  runningLateAt      DateTime?
 
   @@unique([eventId, userId])
   @@map("event_participants")
@@ -598,6 +605,9 @@ enum NotificationType {
   CLUB_ANNOUNCEMENT
   CLUB_CREATION_APPROVED
   CLUB_CREATION_REJECTED
+  EVENT_WAITLIST_PROMOTED
+  EVENT_RUNNING_LATE
+  LIVE_BEACON_STARTED
 }
 
 // ─── FOOD RECOMMENDATIONS ────────────────────────────────
@@ -668,8 +678,21 @@ model UserSettings {
   notifyPartnerRequest Boolean @default(true)
   notifyMessages       Boolean @default(true)
   notifyFollowActivity Boolean @default(true)
-  locationSharingMode  String  @default("none") // "gps" | "manual" | "none"
-  showOnlineStatus    Boolean @default(true)
+  notifyKudos          Boolean @default(true)
+  notifyComments       Boolean @default(true)
+  notifyChallenges     Boolean @default(true)
+  notifyWeeklyRecap    Boolean @default(true)
+  quietHoursEnabled    Boolean @default(false)
+  quietHoursStart      String  @default("22:00")
+  quietHoursEnd        String  @default("07:00")
+  timezoneOffsetMin    Int     @default(0)
+  lastReviewPromptAt   DateTime?
+  locationSharingMode       String             @default("none") // "gps" | "manual" | "none"
+  showOnlineStatus          Boolean            @default(true)
+  defaultActivityVisibility ActivityVisibility @default(PUBLIC)
+  autoPrivacyZone           Boolean            @default(true)
+  showOnLeaderboard         Boolean            @default(true)
+  leaderboardAlias          String?
 
   @@map("user_settings")
 }
@@ -867,6 +890,11 @@ model PrivacyZone {
 
 // ─── CLUBS ───────────────────────────────────────────────
 
+enum ClubType {
+  SPORT_COMMUNITY
+  LOCAL_CLUB
+}
+
 enum ClubPrivacy {
   OPEN
   APPROVAL
@@ -889,6 +917,8 @@ model Club {
   id          String            @id @default(cuid())
   name        String
   slug        String            @unique
+  type        ClubType          @default(LOCAL_CLUB)
+  isOfficial  Boolean           @default(false)
   description String?
   coverUrl    String?
   avatarUrl   String?
@@ -906,12 +936,14 @@ model Club {
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
 
-  members    ClubMember[]
-  posts      ClubPost[]
-  challenges Challenge[]
-  events     Event[]
-  feedPosts  Post[]
+  members         ClubMember[]
+  posts           ClubPost[]
+  challenges      Challenge[]
+  events          Event[]
+  feedPosts       Post[]
+  partnerRequests PartnerRequest[]
 
+  @@index([type])
   @@index([sportType])
   @@index([sportId, city])
   @@index([city])
@@ -1053,6 +1085,27 @@ model UserBadge {
   @@map("user_badges")
 }
 
+// ─── LIVE BEACON (SAFETY LOCATION SHARING) ───────────────
+
+model LiveBeacon {
+  id             String   @id @default(cuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shareToken     String   @unique
+  runSessionId   String?
+  trustedUserIds String[]
+  lat            Float?
+  lng            Float?
+  isActive       Boolean  @default(true)
+  expiresAt      DateTime
+  lastUpdatedAt  DateTime @default(now())
+  createdAt      DateTime @default(now())
+
+  @@index([userId, isActive])
+  @@index([expiresAt])
+  @@map("live_beacons")
+}
+
 // ─── EVENT SERIES & FINISHER RESULTS ─────────────────────
 
 model EventSeries {
@@ -1122,6 +1175,8 @@ model PartnerRequest {
   author        User                 @relation(fields: [authorId], references: [id], onDelete: Cascade)
   sportId       String
   sport         Sport                @relation(fields: [sportId], references: [id])
+  clubId        String?
+  club          Club?                @relation(fields: [clubId], references: [id], onDelete: SetNull)
   title         String
   description   String?
   scheduledAt   DateTime
@@ -1140,6 +1195,7 @@ model PartnerRequest {
 
   @@index([authorId])
   @@index([sportId])
+  @@index([clubId])
   @@index([status])
   @@index([createdAt])
   @@index([lat, lng])
@@ -1212,8 +1268,9 @@ model ConversationMember {
 }
 
 model Message {
-  id             String       @id @default(cuid())
-  conversationId String
+  id              String       @id @default(cuid())
+  clientMessageId String?      @unique
+  conversationId  String
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   senderId       String
   sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
@@ -1288,6 +1345,91 @@ model AuditLog {
   @@index([targetType, targetId])
   @@index([createdAt])
   @@map("audit_logs")
+}
+
+// ─── USER FEEDBACK & BUG REPORTS (ADMIN INBOX) ───────────
+
+enum FeedbackCategory {
+  BUG
+  FEATURE
+  GENERAL
+}
+
+enum FeedbackStatus {
+  NEW
+  IN_REVIEW
+  RESOLVED
+  CLOSED
+}
+
+model AppFeedback {
+  id         String           @id @default(cuid())
+  userId     String
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category   FeedbackCategory @default(GENERAL)
+  subject    String
+  message    String
+  appVersion String?
+  deviceInfo Json?
+  status     FeedbackStatus   @default(NEW)
+  adminNotes String?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@map("app_feedbacks")
+}
+
+// ─── OPTIONAL PREMIUM & ROUTE BUILDER EXTRAS ─────────────
+
+enum SubscriptionTier {
+  FREE
+  PREMIUM
+}
+
+enum SubscriptionProvider {
+  NONE
+  REVENUECAT
+  APPLE
+  GOOGLE
+  ADMIN_GRANT
+}
+
+model UserSubscription {
+  id            String               @id @default(cuid())
+  userId        String               @unique
+  user          User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tier          SubscriptionTier     @default(FREE)
+  provider      SubscriptionProvider @default(NONE)
+  entitlementId String?
+  productId     String?
+  expiresAt     DateTime?
+  willRenew     Boolean              @default(false)
+  rawPayload    Json?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  @@index([tier, expiresAt])
+  @@map("user_subscriptions")
+}
+
+model CustomRoute {
+  id                      String            @id @default(cuid())
+  userId                  String
+  user                    User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name                    String
+  sportType               SportActivityType @default(RUN)
+  distanceKm              Float             @default(0)
+  estimatedElevationGainM Float             @default(0)
+  targetPaceSec           Int?
+  waypoints               Json
+  isFavorite              Boolean           @default(false)
+  createdAt               DateTime          @default(now())
+  updatedAt               DateTime          @updatedAt
+
+  @@index([userId, createdAt])
+  @@map("custom_routes")
 }
 
 

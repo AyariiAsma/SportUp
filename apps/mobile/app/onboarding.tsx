@@ -1,10 +1,12 @@
 import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { theme } from '../src/theme';
 import { StickyActionBar } from '../src/components/common';
-import { RunningLevel } from '@sportup/shared';
+import { RunningLevel, type Sport } from '@sportup/shared';
 import { api } from '../src/services/api';
+import { sportService } from '../src/services/sport.service';
+import { trackTelemetryEvent } from '../src/services/telemetry';
 import { useOnboardingStore } from '../src/stores/onboarding.store';
 import { useAuthStore } from '../src/stores/auth.store';
 
@@ -45,20 +47,48 @@ export default function OnboardingScreen() {
   const { setOnboardingComplete } = useOnboardingStore();
   const { user } = useAuthStore();
   const [selected, setSelected] = useState<RunningLevel | null>(null);
+  const [sports, setSports] = useState<Sport[]>([]);
+  const [selectedSportIds, setSelectedSportIds] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    trackTelemetryEvent('onboarding_started');
+    sportService
+      .getSports()
+      .then((list) => {
+        const active = list.filter((s) => s.name !== 'general');
+        setSports(active);
+        const running = active.find((s) => s.name === 'running');
+        if (running) setSelectedSportIds([running.id]);
+      })
+      .catch(() => {});
+  }, []);
+
+  const toggleSport = (sportId: string) => {
+    setSelectedSportIds((prev) =>
+      prev.includes(sportId) ? prev.filter((id) => id !== sportId) : [...prev, sportId]
+    );
+  };
 
   const handleContinue = async () => {
     if (!selected) return;
 
     try {
       setIsLoading(true);
-      const res = await api.patch('/users/me', { runningLevel: selected });
+      const res = await api.patch('/users/me', {
+        runningLevel: selected,
+        ...(selectedSportIds.length > 0 ? { preferredSportIds: selectedSportIds } : {}),
+      });
       if (res.data?.data) {
         useAuthStore.getState().setUser(res.data.data);
       }
+      trackTelemetryEvent('onboarding_level_selected', {
+        level: selected,
+        sportsCount: selectedSportIds.length,
+      });
       await setOnboardingComplete();
       router.replace('/(app)/location');
-    } catch (err) {
+    } catch {
       // Fail silently — still complete onboarding
       await setOnboardingComplete();
       router.replace('/(app)/location');
@@ -113,6 +143,34 @@ export default function OnboardingScreen() {
             );
           })}
         </View>
+
+        {sports.length > 0 && (
+          <View style={styles.sportsSection}>
+            <Text style={styles.sportsHeading}>Your Sports</Text>
+            <Text style={styles.sportsSub}>
+              Selecting a sport automatically joins its official community (you can leave anytime).
+            </Text>
+            <View style={styles.sportChips}>
+              {sports.map((sp) => {
+                const active = selectedSportIds.includes(sp.id);
+                return (
+                  <TouchableOpacity
+                    key={sp.id}
+                    onPress={() => toggleSport(sp.id)}
+                    style={[
+                      styles.sportChip,
+                      active && { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
+                    ]}
+                  >
+                    <Text style={[styles.sportChipText, active && { color: '#fff', fontWeight: '700' }]}>
+                      {sp.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        )}
       </ScrollView>
 
       <StickyActionBar
@@ -193,6 +251,38 @@ const styles = StyleSheet.create({
   },
   cardTitleActive: {
     color: theme.colors.text,
+  },
+  sportsSection: {
+    gap: 8,
+    marginBottom: theme.spacing.lg,
+  },
+  sportsHeading: {
+    fontSize: theme.typography.size.md,
+    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.text,
+  },
+  sportsSub: {
+    fontSize: 12,
+    color: theme.colors.textMuted,
+    lineHeight: 17,
+  },
+  sportChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 4,
+  },
+  sportChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 9999,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  sportChipText: {
+    color: theme.colors.textSecondary,
+    fontSize: 13,
   },
   cardSubtitle: {
     fontSize: theme.typography.size.sm,

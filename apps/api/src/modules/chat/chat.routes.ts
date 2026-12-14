@@ -16,6 +16,8 @@ import { sendExpoPushBatch } from '../../lib/push';
 
 // In-memory active WebSocket connections keyed by userId
 const userSockets = new Map<string, Set<any>>();
+// Track which conversation room each socket currently has open
+const socketActiveRoom = new WeakMap<any, string | null>();
 
 function addSocket(userId: string, socket: any) {
   let set = userSockets.get(userId);
@@ -27,10 +29,72 @@ function addSocket(userId: string, socket: any) {
 }
 
 function removeSocket(userId: string, socket: any) {
+  socketActiveRoom.delete(socket);
   const set = userSockets.get(userId);
   if (!set) return;
   set.delete(socket);
   if (set.size === 0) userSockets.delete(userId);
+}
+
+function isUserViewingRoom(userId: string, conversationId: string): boolean {
+  const sockets = userSockets.get(userId);
+  if (!sockets) return false;
+  for (const sock of sockets) {
+    if (sock.readyState === 1 && socketActiveRoom.get(sock) === conversationId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function computeUnreadSummary(userId: string) {
+  const [memberships, blocks] = await Promise.all([
+    prisma.conversationMember.findMany({
+      where: { userId, hiddenAt: null, muted: false },
+      include: {
+        conversation: {
+          include: {
+            members: { select: { userId: true } },
+          },
+        },
+      },
+    }),
+    prisma.userBlock.findMany({
+      where: { OR: [{ blockerId: userId }, { blockedId: userId }] },
+      select: { blockerId: true, blockedId: true },
+    }),
+  ]);
+
+  const blockedSet = new Set<string>();
+  for (const b of blocks) {
+    blockedSet.add(b.blockerId === userId ? b.blockedId : b.blockerId);
+  }
+
+  const eligible = memberships.filter((m) => {
+    if (m.conversation.type === 'DIRECT') {
+      const other = m.conversation.members.find((mem) => mem.userId !== userId);
+      if (other && blockedSet.has(other.userId)) return false;
+    }
+    return true;
+  });
+
+  const conversations = await Promise.all(
+    eligible.map(async (m) => {
+      const cutoff = m.clearedAt && m.clearedAt > m.lastReadAt ? m.clearedAt : m.lastReadAt;
+      const unread = await prisma.message.count({
+        where: {
+          conversationId: m.conversationId,
+          senderId: { not: userId },
+          createdAt: { gt: cutoff },
+        },
+      });
+      return { conversationId: m.conversationId, unread };
+    })
+  );
+
+  const nonZero = conversations.filter((c) => c.unread > 0);
+  const totalUnread = nonZero.reduce((sum, c) => sum + c.unread, 0);
+  return { totalUnread, conversations: nonZero };
 }
 
 export function broadcastToUsers(userIds: string[], event: Record<string, unknown>) {
@@ -97,7 +161,13 @@ export async function chatRoutes(app: FastifyInstance) {
         });
         const recipientIds = members.map((m) => m.userId).filter((id) => id !== userId);
 
-        if (msg.type === 'typing') {
+        if (msg.type === 'room:enter') {
+          socketActiveRoom.set(socket, msg.conversationId);
+        } else if (msg.type === 'room:leave') {
+          if (socketActiveRoom.get(socket) === msg.conversationId) {
+            socketActiveRoom.set(socket, null);
+          }
+        } else if (msg.type === 'typing') {
           broadcastToUsers(recipientIds, {
             type: 'typing',
             conversationId: msg.conversationId,
@@ -117,6 +187,12 @@ export async function chatRoutes(app: FastifyInstance) {
             conversationId: msg.conversationId,
             userId,
             lastReadAt: now.toISOString(),
+          });
+          const summary = await computeUnreadSummary(userId);
+          broadcastToUsers([userId], {
+            type: 'unread:update',
+            conversationId: msg.conversationId,
+            totalUnread: summary.totalUnread,
           });
         }
       } catch {
@@ -204,6 +280,13 @@ export async function chatRoutes(app: FastifyInstance) {
   };
 
   app.get('/conversations', { preHandler: [app.authenticate] }, listConversationsHandler);
+
+  // ─── Aggregate Unread Message Badge Count ───────────────
+  app.get('/conversations/unread-count', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const summary = await computeUnreadSummary(userId);
+    return reply.send({ success: true, data: summary });
+  });
 
   // ─── Get Single Conversation Details ───────────────────
   const getConversationHandler = async (request: any, reply: any) => {
@@ -536,8 +619,14 @@ export async function chatRoutes(app: FastifyInstance) {
       others.map((o) => o.userId),
       { type: 'read', conversationId: id, userId, lastReadAt: now.toISOString() }
     );
+    const summary = await computeUnreadSummary(userId);
+    broadcastToUsers([userId], {
+      type: 'unread:update',
+      conversationId: id,
+      totalUnread: summary.totalUnread,
+    });
 
-    return reply.send({ success: true, data: { lastReadAt: now.toISOString() } });
+    return reply.send({ success: true, data: { lastReadAt: now.toISOString(), totalUnread: summary.totalUnread } });
   });
 
   // ─── Cursor-Paginated Message History ──────────────────
@@ -644,10 +733,31 @@ export async function chatRoutes(app: FastifyInstance) {
         }
       }
 
+      // Idempotent offline outbox retry check
+      if (body.clientMessageId) {
+        const existingMsg = await prisma.message.findUnique({
+          where: { clientMessageId: body.clientMessageId },
+          include: {
+            sender: { select: { id: true, name: true, username: true, avatar: true } },
+            replyTo: {
+              select: {
+                id: true,
+                text: true,
+                sender: { select: { id: true, name: true } },
+              },
+            },
+          },
+        });
+        if (existingMsg) {
+          return reply.status(200).send({ success: true, data: existingMsg, isDuplicate: true });
+        }
+      }
+
       const now = new Date();
       const [message] = await prisma.$transaction([
         prisma.message.create({
           data: {
+            clientMessageId: body.clientMessageId || null,
             conversationId: id,
             senderId: userId,
             text: body.text?.trim() || null,
@@ -689,11 +799,41 @@ export async function chatRoutes(app: FastifyInstance) {
         message,
       });
 
-      // Push notifications (respecting mute & notifyMessages setting)
-      const pushTargets = allMembers
+      const activeViewers: string[] = [];
+      const backgroundRecipients: typeof allMembers = [];
+      for (const m of allMembers) {
+        if (m.userId === userId) continue;
+        if (isUserViewingRoom(m.userId, id)) {
+          activeViewers.push(m.userId);
+        } else {
+          backgroundRecipients.push(m);
+        }
+      }
+
+      if (activeViewers.length > 0) {
+        await prisma.conversationMember.updateMany({
+          where: { conversationId: id, userId: { in: activeViewers } },
+          data: { lastReadAt: now },
+        }).catch(() => {});
+      }
+
+      // Notify recipients not currently viewing the room via WS unread:update
+      for (const rec of backgroundRecipients) {
+        computeUnreadSummary(rec.userId)
+          .then((summary) => {
+            broadcastToUsers([rec.userId], {
+              type: 'unread:update',
+              conversationId: id,
+              totalUnread: summary.totalUnread,
+            });
+          })
+          .catch(() => {});
+      }
+
+      // Push notifications ONLY to recipients NOT actively viewing the room (respecting mute & notifyMessages)
+      const pushTargets = backgroundRecipients
         .filter(
           (m) =>
-            m.userId !== userId &&
             !m.muted &&
             m.user.settings?.notifyMessages !== false &&
             !!m.user.expoPushToken
@@ -702,7 +842,7 @@ export async function chatRoutes(app: FastifyInstance) {
           to: m.user.expoPushToken!,
           title: membership.conversation.title || message.sender.name,
           body: message.text || (message.imageUrl ? 'Sent a photo' : 'Shared an item'),
-          data: { conversationId: id, messageId: message.id },
+          data: { screen: 'chat', conversationId: id, messageId: message.id },
           sound: 'default' as const,
         }));
 

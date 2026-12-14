@@ -18,6 +18,11 @@ import { resolveMediaUrl } from '../../../src/services/post.service';
 import { EventCard } from '../../../src/components/events/EventCard';
 import { motivationService } from '../../../src/services/motivation.service';
 import { notificationService } from '../../../src/services/notification.service';
+import { partnerService } from '../../../src/services/partner.service';
+import { analyticsService } from '../../../src/services/analytics.service';
+import { UnreadBadge } from '../../../src/components/common/UnreadBadge';
+import { WeeklyRecapCard } from '../../../src/components/common/WeeklyRecapCard';
+import { useUnreadStore } from '../../../src/stores/unread.store';
 import { Ionicons } from '@expo/vector-icons';
 
 function getGreeting(): string {
@@ -33,6 +38,7 @@ export default function HomeScreen() {
   const { latitude, longitude } = useLocationStore();
   const { user } = useAuthStore();
   const [selectedSportId, setSelectedSportId] = useState<string | null>(null);
+  const [recapDismissed, setRecapDismissed] = useState(false);
 
   const { data: sports = [] } = useQuery({
     queryKey: ['sports'],
@@ -63,6 +69,19 @@ export default function HomeScreen() {
   const { data: allRunners = [], refetch: refetchUsers } = useQuery({
     queryKey: ['users', 'runners'],
     queryFn: () => userSearchService.getOnlineUsers(),
+  });
+
+  const totalUnread = useUnreadStore((s) => s.totalUnread);
+  const { data: suggestedPartners = [] } = useQuery({
+    queryKey: ['partners', 'suggestions'],
+    queryFn: () => partnerService.getSuggestions(),
+    staleTime: 60_000,
+  });
+
+  const { data: weeklyRecap } = useQuery({
+    queryKey: ['weekly-recap'],
+    queryFn: () => analyticsService.getWeeklyRecap(),
+    staleTime: 5 * 60_000,
   });
 
   const { data: notifications = [] } = useQuery({
@@ -120,6 +139,7 @@ export default function HomeScreen() {
                 onPress={() => router.push('/(app)/chat' as any)}
               >
                 <Ionicons name="chatbubbles-outline" size={22} color={theme.colors.text} />
+                <UnreadBadge count={totalUnread} />
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.notifBtn}
@@ -193,6 +213,17 @@ export default function HomeScreen() {
           sports={sports}
           onSelect={(sportId) => setSelectedSportId(sportId)}
         />
+
+        {/* ── Weekly Recap Retention Card ── */}
+        {weeklyRecap && !recapDismissed && (weeklyRecap.activitiesCount > 0 || weeklyRecap.pointsEarned > 0) && (
+          <View style={styles.section}>
+            <WeeklyRecapCard
+              recap={weeklyRecap}
+              onPress={() => router.push('/(app)/(tabs)/analytics' as any)}
+              onDismiss={() => setRecapDismissed(true)}
+            />
+          </View>
+        )}
 
         {/* ── All Runners ── */}
         {allRunners.length > 0 && (
@@ -307,6 +338,43 @@ export default function HomeScreen() {
                 </TouchableOpacity>
               </View>
             </View>
+          </View>
+        )}
+
+        {/* ── Suggested Partners ── */}
+        {suggestedPartners.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <View style={styles.sectionTitleRow}>
+                <Ionicons name="sparkles-outline" size={14} color={theme.colors.primary} />
+                <Text style={styles.sectionTitle}>SUGGESTED PARTNERS</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => router.push('/(app)/partners' as any)}
+                style={styles.seeAllBtn}
+              >
+                <Text style={styles.seeAll}>See all</Text>
+                <Ionicons name="chevron-forward" size={14} color={theme.colors.primary} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.partnerCardsRow}>
+              {suggestedPartners.slice(0, 5).map((p: any) => (
+                <TouchableOpacity
+                  key={p.id}
+                  style={styles.partnerMiniCard}
+                  onPress={() => router.push(`/(app)/partners/${p.id}` as any)}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.partnerMatchBadge}>{p.matchScore}% match</Text>
+                  <Text style={styles.partnerCardTitle} numberOfLines={1}>
+                    {p.title}
+                  </Text>
+                  <Text style={styles.partnerCardMeta} numberOfLines={1}>
+                    {p.author?.name} · {p.sport?.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
           </View>
         )}
 
@@ -648,4 +716,22 @@ const styles = StyleSheet.create({
   onlineAvatarLetter: { color: theme.colors.text, fontFamily: theme.typography.fontFamily.bold, fontSize: 20 },
   onlineUserName: { color: theme.colors.text, fontFamily: theme.typography.fontFamily.semiBold, fontSize: 12, textAlign: 'center' },
   onlineUserHandle: { color: theme.colors.textMuted, fontFamily: theme.typography.fontFamily.regular, fontSize: 10, textAlign: 'center' },
+  partnerCardsRow: { gap: 10, paddingVertical: 2 },
+  partnerMiniCard: {
+    width: 196,
+    backgroundColor: theme.colors.surface,
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,107,53,0.22)',
+    gap: 4,
+  },
+  partnerMatchBadge: {
+    color: theme.colors.primary,
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+  },
+  partnerCardTitle: { color: theme.colors.text, fontSize: 13, fontWeight: '700' },
+  partnerCardMeta: { color: theme.colors.textMuted, fontSize: 11 },
 });

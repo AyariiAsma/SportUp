@@ -3,6 +3,7 @@ import {
   ClubMemberStatus,
   ClubPrivacy,
   ClubRole,
+  ClubType,
   SportActivityType,
 } from '@sportup/shared';
 
@@ -18,6 +19,8 @@ export interface ClubItem {
   id: string;
   name: string;
   slug: string;
+  type?: ClubType | `${ClubType}`;
+  isOfficial?: boolean;
   description?: string | null;
   coverUrl?: string | null;
   avatarUrl?: string | null;
@@ -61,6 +64,7 @@ export interface ClubLeaderboardEntry {
 export const clubService = {
   async exploreClubs(params?: {
     search?: string;
+    type?: ClubType | `${ClubType}`;
     sportId?: string;
     sportType?: SportActivityType;
     city?: string;
@@ -76,7 +80,7 @@ export const clubService = {
       total: number;
       nextCursor: string | null;
       hasMore: boolean;
-      clubCreationPolicy: 'ADMIN_ONLY' | 'ANY_USER_WITH_APPROVAL';
+      clubCreationPolicy: 'LOCAL_CLUBS_OPEN' | 'ADMIN_ONLY' | 'ANY_USER_WITH_APPROVAL';
     };
   },
 
@@ -98,7 +102,20 @@ export const clubService = {
     };
   },
 
+  async suggestLocalClub(sportId: string, city: string) {
+    const res = await api.get('/clubs/suggest', { params: { sportId, city } });
+    return res.data.data as {
+      exists: boolean;
+      existingCount: number;
+      existingClubs: Array<{ id: string; name: string; slug: string; memberCount: number }>;
+      suggestedName: string;
+      sport: { id: string; name: string; label: string };
+      city: string;
+    };
+  },
+
   async createClub(data: {
+    type?: ClubType | `${ClubType}`;
     name: string;
     description?: string;
     sportId?: string;

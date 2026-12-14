@@ -1,4 +1,5 @@
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Image, RefreshControl, Modal, FlatList, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Image, RefreshControl, Modal, FlatList, ActivityIndicator, Share } from 'react-native';
+import { buildInviteLinks } from '@sportup/shared';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
@@ -211,6 +212,24 @@ export default function ProfileScreen() {
 
         {/* ── Actions ── */}
         <View style={styles.actions}>
+          <TouchableOpacity
+            style={styles.actionRowBtn}
+            onPress={() => {
+              if (!user?.id) return;
+              const links = buildInviteLinks({ type: 'run', id: user.id, label: user.name });
+              Share.share({ message: links.shareMessage, url: links.deepLink });
+            }}
+            activeOpacity={0.85}
+          >
+            <View style={styles.actionRowLeft}>
+              <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(255, 90, 54, 0.15)' }]}>
+                <Ionicons name="share-social-outline" size={20} color={theme.colors.primary} />
+              </View>
+              <Text style={styles.actionRowText}>Invite Friends (Run with me)</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+          </TouchableOpacity>
+
           <TouchableOpacity
             style={styles.actionRowBtn}
             onPress={() => router.push('/(app)/(tabs)/analytics')}

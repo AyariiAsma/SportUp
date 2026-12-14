@@ -8,14 +8,25 @@ import {
   Switch,
   Alert,
   ActivityIndicator,
+  Modal,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import { ActivityVisibility } from '@sportup/shared';
 import { theme } from '../../src/theme';
 import { useAuthStore } from '../../src/stores/auth.store';
 import { authService } from '../../src/services/auth.service';
+import { privacyService } from '../../src/services/privacy.service';
+import { notificationService } from '../../src/services/notification.service';
+import { userSearchService } from '../../src/services/user.service';
+import { activityService } from '../../src/services/activity.service';
+import { storage } from '../../src/utils/storage';
+import { AppTextInput, StickyActionBar, ActivityVisibilityPicker } from '../../src/components/common';
 import { promptGoogleIdToken, GoogleSignInClientError } from '../../src/utils/googleAuth';
 import { setLanguage } from '../../src/i18n';
 import { useTranslation } from 'react-i18next';
@@ -27,6 +38,115 @@ export default function SettingsScreen() {
   const { t, i18n } = useTranslation();
 
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [exportingData, setExportingData] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+
+  const { data: privacySettings, refetch: refetchPrivacy } = useQuery({
+    queryKey: ['privacy-settings'],
+    queryFn: () => privacyService.getPrivacySettings(),
+  });
+
+  const [aliasInput, setAliasInput] = useState('');
+  const [savingLeaderboardPrivacy, setSavingLeaderboardPrivacy] = useState(false);
+
+  const handleDefaultVisibilityChange = async (next: ActivityVisibility) => {
+    try {
+      await privacyService.updatePrivacySettings({ defaultActivityVisibility: next });
+      await refetchPrivacy();
+    } catch {
+      Alert.alert('Error', 'Could not update default activity visibility.');
+    }
+  };
+
+  const handleToggleLeaderboardVisibility = async (showOnLeaderboard: boolean) => {
+    try {
+      await privacyService.updatePrivacySettings({ showOnLeaderboard });
+      await refetchPrivacy();
+    } catch {
+      Alert.alert('Error', 'Could not update leaderboard visibility.');
+    }
+  };
+
+  const handleSaveLeaderboardAlias = async () => {
+    setSavingLeaderboardPrivacy(true);
+    try {
+      await privacyService.updatePrivacySettings({
+        leaderboardAlias: aliasInput.trim() || null,
+      });
+      await refetchPrivacy();
+      Alert.alert('Saved', 'Leaderboard display alias updated.');
+    } catch {
+      Alert.alert('Error', 'Could not save display alias.');
+    } finally {
+      setSavingLeaderboardPrivacy(false);
+    }
+  };
+
+  const handleExportData = async () => {
+    if (exportingData) return;
+    setExportingData(true);
+    try {
+      const payload = await userSearchService.exportMyData();
+      const jsonText = JSON.stringify(payload, null, 2);
+
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        const blob = new Blob([jsonText], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'sportup-data-export.json';
+        a.click();
+        URL.revokeObjectURL(url);
+        Alert.alert('Export Ready', 'Your SportUp data download has started.');
+        return;
+      }
+
+      const file = new File(Paths.cache, 'sportup-data-export.json');
+      file.create({ overwrite: true });
+      file.write(jsonText);
+
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(file.uri, {
+          mimeType: 'application/json',
+          dialogTitle: 'Export SportUp Data',
+        });
+      } else {
+        Alert.alert('Export Saved', `Data saved to ${file.uri}`);
+      }
+    } catch (err: any) {
+      Alert.alert('Export Failed', err?.response?.data?.message || 'Could not export your data.');
+    } finally {
+      setExportingData(false);
+    }
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') {
+      Alert.alert('Confirmation Required', 'Please type DELETE to confirm.');
+      return;
+    }
+    setDeletingAccount(true);
+    try {
+      await userSearchService.deleteMyAccount('DELETE');
+      await activityService.clearActiveSessionSnapshot();
+      await storage.deleteItem('access_token');
+      await storage.deleteItem('refresh_token');
+      queryClient.clear();
+      setDeleteModalOpen(false);
+      await logout();
+      router.replace('/(auth)/welcome');
+    } catch (err: any) {
+      Alert.alert(
+        'Deletion Failed',
+        err?.response?.data?.message || err?.message || 'Could not delete account.'
+      );
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
   const { data: connectedData, isLoading: loadingConnected } = useQuery({
     queryKey: ['connected-accounts'],
     queryFn: () => authService.getConnectedAccounts(),
@@ -96,10 +216,29 @@ export default function SettingsScreen() {
   };
 
   const [units, setUnits] = useState<'metric' | 'imperial'>('metric');
-  const [notifyKudos, setNotifyKudos] = useState(true);
-  const [notifyComments, setNotifyComments] = useState(true);
-  const [notifyEvents, setNotifyEvents] = useState(true);
-  const [notifyChallenges, setNotifyChallenges] = useState(true);
+  const { data: notifSettings, refetch: refetchNotifSettings } = useQuery({
+    queryKey: ['notification-settings'],
+    queryFn: () => notificationService.getSettings(),
+  });
+
+  const notifyKudos = notifSettings?.notifyKudos !== false;
+  const notifyComments = notifSettings?.notifyComments !== false;
+  const notifyEventReminder = notifSettings?.notifyEventReminder !== false;
+  const notifyChallenges = notifSettings?.notifyChallenges !== false;
+  const notifyWeeklyRecap = notifSettings?.notifyWeeklyRecap !== false;
+  const quietHoursEnabled = Boolean(notifSettings?.quietHoursEnabled);
+  const quietHoursStart = String(notifSettings?.quietHoursStart || '22:00');
+  const quietHoursEnd = String(notifSettings?.quietHoursEnd || '07:00');
+
+  const updateNotifSetting = async (patch: Record<string, boolean | string | number>) => {
+    try {
+      const timezoneOffsetMin = -new Date().getTimezoneOffset();
+      await notificationService.updateSettings({ ...patch, timezoneOffsetMin } as any);
+      await refetchNotifSettings();
+    } catch {
+      Alert.alert('Error', 'Could not update notification settings.');
+    }
+  };
 
   const handleLanguageChange = async (lng: 'en' | 'fr' | 'ar') => {
     await setLanguage(lng);
@@ -209,7 +348,7 @@ export default function SettingsScreen() {
               <Text style={styles.rowLabel}>Activity Kudos</Text>
               <Switch
                 value={notifyKudos}
-                onValueChange={setNotifyKudos}
+                onValueChange={(v) => updateNotifSetting({ notifyKudos: v })}
                 trackColor={{ false: 'rgba(255,255,255,0.1)', true: theme.colors.primary }}
               />
             </View>
@@ -218,7 +357,7 @@ export default function SettingsScreen() {
               <Text style={styles.rowLabel}>Comments & Replies</Text>
               <Switch
                 value={notifyComments}
-                onValueChange={setNotifyComments}
+                onValueChange={(v) => updateNotifSetting({ notifyComments: v })}
                 trackColor={{ false: 'rgba(255,255,255,0.1)', true: theme.colors.primary }}
               />
             </View>
@@ -226,20 +365,80 @@ export default function SettingsScreen() {
             <View style={styles.row}>
               <Text style={styles.rowLabel}>Event Reminders</Text>
               <Switch
-                value={notifyEvents}
-                onValueChange={setNotifyEvents}
+                value={notifyEventReminder}
+                onValueChange={(v) => updateNotifSetting({ notifyEventReminder: v })}
                 trackColor={{ false: 'rgba(255,255,255,0.1)', true: theme.colors.primary }}
               />
             </View>
             <View style={styles.divider} />
             <View style={styles.row}>
-              <Text style={styles.rowLabel}>Challenge Progress</Text>
+              <Text style={styles.rowLabel}>Challenge & Badge Progress</Text>
               <Switch
                 value={notifyChallenges}
-                onValueChange={setNotifyChallenges}
+                onValueChange={(v) => updateNotifSetting({ notifyChallenges: v })}
                 trackColor={{ false: 'rgba(255,255,255,0.1)', true: theme.colors.primary }}
               />
             </View>
+            <View style={styles.divider} />
+            <View style={styles.row}>
+              <Text style={styles.rowLabel}>Weekly Recap Push</Text>
+              <Switch
+                value={notifyWeeklyRecap}
+                onValueChange={(v) => updateNotifSetting({ notifyWeeklyRecap: v })}
+                trackColor={{ false: 'rgba(255,255,255,0.1)', true: theme.colors.primary }}
+              />
+            </View>
+            <View style={styles.divider} />
+            <View style={styles.row}>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={styles.rowLabel}>Quiet Hours</Text>
+                <Text style={styles.connectedSub}>
+                  Mute push alerts between {quietHoursStart} and {quietHoursEnd}
+                </Text>
+              </View>
+              <Switch
+                value={quietHoursEnabled}
+                onValueChange={(v) => updateNotifSetting({ quietHoursEnabled: v })}
+                trackColor={{ false: 'rgba(255,255,255,0.1)', true: theme.colors.primary }}
+              />
+            </View>
+            {quietHoursEnabled && (
+              <View style={[styles.row, { paddingTop: 4, gap: 8 }]}>
+                {[
+                  { label: '22:00 – 07:00', start: '22:00', end: '07:00' },
+                  { label: '23:00 – 08:00', start: '23:00', end: '08:00' },
+                  { label: '21:00 – 06:00', start: '21:00', end: '06:00' },
+                ].map((preset) => {
+                  const active = quietHoursStart === preset.start && quietHoursEnd === preset.end;
+                  return (
+                    <TouchableOpacity
+                      key={preset.label}
+                      style={[
+                        styles.linkBadgeBtn,
+                        !active && styles.linkBadgeBtnMuted,
+                        active && { borderColor: theme.colors.primary, backgroundColor: 'rgba(255, 90, 54, 0.16)' },
+                      ]}
+                      onPress={() =>
+                        updateNotifSetting({
+                          quietHoursStart: preset.start,
+                          quietHoursEnd: preset.end,
+                        })
+                      }
+                    >
+                      <Text
+                        style={[
+                          styles.linkBadgeText,
+                          !active && styles.linkBadgeTextMuted,
+                          active && { color: theme.colors.primary },
+                        ]}
+                      >
+                        {preset.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
           </View>
         </View>
 
@@ -257,6 +456,46 @@ export default function SettingsScreen() {
               </View>
               <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
             </TouchableOpacity>
+            <View style={styles.divider} />
+            <View style={{ paddingHorizontal: theme.spacing.md, paddingVertical: 12 }}>
+              <ActivityVisibilityPicker
+                label="Default Activity Visibility"
+                value={privacySettings?.defaultActivityVisibility ?? ActivityVisibility.PUBLIC}
+                onChange={handleDefaultVisibilityChange}
+              />
+            </View>
+            <View style={styles.divider} />
+            <View style={styles.row}>
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <Text style={styles.rowLabel}>Show Me on Public Leaderboards</Text>
+                <Text style={styles.connectedSub}>
+                  When off, you are hidden from others but still see your own rank.
+                </Text>
+              </View>
+              <Switch
+                value={privacySettings?.showOnLeaderboard ?? true}
+                onValueChange={handleToggleLeaderboardVisibility}
+                trackColor={{ false: 'rgba(255,255,255,0.1)', true: theme.colors.primary }}
+              />
+            </View>
+            <View style={styles.divider} />
+            <View style={{ paddingHorizontal: theme.spacing.md, paddingVertical: 12, gap: 8 }}>
+              <AppTextInput
+                label="Anonymous Leaderboard Name (optional)"
+                value={aliasInput || privacySettings?.leaderboardAlias || ''}
+                onChangeText={setAliasInput}
+                placeholder="e.g. Swift Gazelle (leave blank to use profile name)"
+              />
+              <TouchableOpacity
+                style={[styles.connectBtn, { alignSelf: 'flex-start' }]}
+                onPress={handleSaveLeaderboardAlias}
+                disabled={savingLeaderboardPrivacy}
+              >
+                <Text style={styles.connectBtnText}>
+                  {savingLeaderboardPrivacy ? 'Saving...' : 'Save Alias'}
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
 
@@ -328,7 +567,7 @@ export default function SettingsScreen() {
                       Admin Panel
                     </Text>
                     <Text style={styles.connectedSub} maxFontSizeMultiplier={1.3}>
-                      Users, Clubs, Sports, Reports, Points & Audit Log
+                      Users, Clubs, Sports, Reports, Feedback & Store Helpers
                     </Text>
                   </View>
                 </View>
@@ -338,10 +577,89 @@ export default function SettingsScreen() {
           </View>
         ) : null}
 
+        {/* SportUp Pro (Optional Premium) */}
+        <View style={styles.section}>
+          <Text style={styles.sectionHeader}>SportUp Pro (Optional)</Text>
+          <View style={styles.card}>
+            <TouchableOpacity
+              style={styles.row}
+              onPress={() => router.push('/(app)/premium' as any)}
+            >
+              <View style={styles.rowLeft}>
+                <Ionicons name="sparkles-outline" size={18} color="#FBBF24" />
+                <View>
+                  <Text style={styles.rowLabel}>Manage Subscription & Pro Extras</Text>
+                  <Text style={styles.connectedSub}>
+                    Advanced load, heatmap, route builder · Core basics always free
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Support & Legal */}
+        <View style={styles.section}>
+          <Text style={styles.sectionHeader}>Support & Legal</Text>
+          <View style={styles.card}>
+            <TouchableOpacity
+              style={styles.row}
+              onPress={() => router.push('/(app)/settings/feedback' as any)}
+            >
+              <View style={styles.rowLeft}>
+                <Ionicons name="bug-outline" size={18} color={theme.colors.primary} />
+                <Text style={styles.rowLabel}>Send Feedback / Report a Bug</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+            <View style={styles.divider} />
+            <TouchableOpacity
+              style={styles.row}
+              onPress={() => router.push('/(app)/settings/legal?tab=privacy' as any)}
+            >
+              <View style={styles.rowLeft}>
+                <Ionicons name="shield-outline" size={18} color={theme.colors.secondary} />
+                <Text style={styles.rowLabel}>Privacy Policy</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+            <View style={styles.divider} />
+            <TouchableOpacity
+              style={styles.row}
+              onPress={() => router.push('/(app)/settings/legal?tab=terms' as any)}
+            >
+              <View style={styles.rowLeft}>
+                <Ionicons name="document-text-outline" size={18} color={theme.colors.textMuted} />
+                <Text style={styles.rowLabel}>Terms of Service</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
         {/* Account Actions */}
         <View style={styles.section}>
           <Text style={styles.sectionHeader}>{t('settings.account')}</Text>
           <View style={styles.card}>
+            <TouchableOpacity
+              style={styles.row}
+              onPress={handleExportData}
+              disabled={exportingData}
+            >
+              <View style={styles.rowLeft}>
+                <Ionicons name="download-outline" size={18} color={theme.colors.secondary} />
+                <Text style={styles.rowLabel}>
+                  {exportingData ? 'Preparing Data Export...' : 'Export My Data (JSON)'}
+                </Text>
+              </View>
+              {exportingData ? (
+                <ActivityIndicator size="small" color={theme.colors.primary} />
+              ) : (
+                <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
+              )}
+            </TouchableOpacity>
+            <View style={styles.divider} />
             <TouchableOpacity style={styles.row} onPress={handleSignOut}>
               <View style={styles.rowLeft}>
                 <Ionicons name="log-out-outline" size={18} color={theme.colors.warning} />
@@ -353,16 +671,10 @@ export default function SettingsScreen() {
             <View style={styles.divider} />
             <TouchableOpacity
               style={styles.row}
-              onPress={() =>
-                Alert.alert(
-                  'Delete Account',
-                  'Are you sure you want to delete your account? This action cannot be undone.',
-                  [
-                    { text: 'Cancel', style: 'cancel' },
-                    { text: 'Delete', style: 'destructive', onPress: handleSignOut },
-                  ]
-                )
-              }
+              onPress={() => {
+                setDeleteConfirmText('');
+                setDeleteModalOpen(true);
+              }}
             >
               <View style={styles.rowLeft}>
                 <Ionicons name="trash-outline" size={18} color={theme.colors.error} />
@@ -374,6 +686,44 @@ export default function SettingsScreen() {
           </View>
         </View>
       </ScrollView>
+
+      <Modal
+        visible={deleteModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => !deletingAccount && setDeleteModalOpen(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Delete Account Permanently?</Text>
+            <Text style={styles.modalSub}>
+              This removes your profile, activities, clubs, posts, and messages. Type DELETE below to confirm.
+            </Text>
+            <AppTextInput
+              label="Confirmation"
+              value={deleteConfirmText}
+              onChangeText={setDeleteConfirmText}
+              placeholder="Type DELETE"
+              autoCapitalize="characters"
+            />
+            <StickyActionBar
+              includeSafeAreaBottom={false}
+              secondaryButton={{
+                label: 'Cancel',
+                variant: 'outline',
+                disabled: deletingAccount,
+                onPress: () => setDeleteModalOpen(false),
+              }}
+              primaryButton={{
+                label: 'Delete Forever',
+                isLoading: deletingAccount,
+                disabled: deleteConfirmText.trim().toUpperCase() !== 'DELETE' || deletingAccount,
+                onPress: handleConfirmDeleteAccount,
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -443,4 +793,28 @@ const styles = StyleSheet.create({
   linkBadgeText: { color: '#FCA5A5', fontSize: 12, fontWeight: '700' },
   linkBadgeTextMuted: { color: theme.colors.textMuted },
   divider: { height: 1, backgroundColor: 'rgba(255,255,255,0.04)' },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    justifyContent: 'flex-end',
+    padding: theme.spacing.md,
+  },
+  modalCard: {
+    backgroundColor: theme.colors.surface,
+    borderRadius: 18,
+    padding: theme.spacing.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    gap: 10,
+  },
+  modalTitle: {
+    color: theme.colors.text,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  modalSub: {
+    color: theme.colors.textMuted,
+    fontSize: 13,
+    lineHeight: 19,
+  },
 });

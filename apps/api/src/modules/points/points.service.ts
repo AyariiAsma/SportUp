@@ -514,19 +514,42 @@ export class PointsService {
   /**
    * Public athlete breakdown for Leaderboard member tap: shows points by sport + recent line items.
    */
-  async getPublicUserPointsBreakdown(userId: string) {
+  async getPublicUserPointsBreakdown(userId: string, viewerId?: string) {
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, name: true, username: true, avatar: true, city: true, region: true },
+      select: {
+        id: true,
+        name: true,
+        username: true,
+        avatar: true,
+        city: true,
+        region: true,
+        settings: {
+          select: { showOnLeaderboard: true, leaderboardAlias: true },
+        },
+      },
     });
 
     if (!user) return null;
 
+    const isOwner = viewerId === userId;
+    if (!isOwner && user.settings?.showOnLeaderboard === false) {
+      return { isPrivate: true as const };
+    }
+
     const summary = await this.getUserPointsSummary(userId);
     const history = await this.getPointsHistory(userId, { limit: 15, offset: 0 });
+    const alias = !isOwner ? user.settings?.leaderboardAlias?.trim() : null;
 
     return {
-      user,
+      user: {
+        id: user.id,
+        name: alias || user.name,
+        username: alias ? 'anonymous' : user.username,
+        avatar: alias ? null : user.avatar,
+        city: user.city,
+        region: user.region,
+      },
       totalPoints: summary.totalPoints,
       sports: summary.sports.filter((s) => s.points > 0),
       recentLineItems: history.transactions,
@@ -604,13 +627,17 @@ export class PointsService {
   }
 
   /**
-   * Per-sport leaderboard filtered by sport, period (week, month, all), and scope.
+   * Per-sport leaderboard filtered by sport, period, scope (global/city/club/following),
+   * Near Me (±5 around myRank), cursor pagination, and leaderboard privacy settings.
    */
   async getLeaderboard(options: {
     sportId?: string;
     period?: 'week' | 'month' | 'all';
-    scope?: 'global' | 'friends' | 'club';
+    scope?: 'global' | 'city' | 'friends' | 'following' | 'club';
+    city?: string;
     clubId?: string;
+    nearMe?: boolean;
+    cursor?: string;
     currentUserId?: string;
     limit?: number;
     offset?: number;
@@ -619,6 +646,7 @@ export class PointsService {
     const offset = Math.max(options.offset || 0, 0);
     const period = options.period || 'all';
     const scope = options.scope || 'global';
+    const nearMe = Boolean(options.nearMe);
 
     let startDate: Date | null = null;
     const now = new Date();
@@ -631,9 +659,11 @@ export class PointsService {
 
     const { canonicalId, matchingSportIds } = await this.resolveSportFilter(options.sportId);
 
-    // Filter by scope (friends or club)
+    // Resolve scope filter
+    let resolvedCity: string | null = options.city?.trim() || null;
     let allowedUserIds: string[] | null = null;
-    if (scope === 'friends' && options.currentUserId) {
+
+    if ((scope === 'friends' || scope === 'following') && options.currentUserId) {
       const follows = await prisma.follow.findMany({
         where: { followerId: options.currentUserId },
         select: { followingId: true },
@@ -641,82 +671,124 @@ export class PointsService {
       allowedUserIds = [options.currentUserId, ...follows.map((f) => f.followingId)];
     } else if (scope === 'club' && options.clubId) {
       const members = await prisma.clubMember.findMany({
-        where: { clubId: options.clubId },
+        where: { clubId: options.clubId, status: 'ACTIVE' },
         select: { userId: true },
       });
       allowedUserIds = members.map((m) => m.userId);
+    } else if (scope === 'city') {
+      if (!resolvedCity && options.currentUserId) {
+        const viewer = await prisma.user.findUnique({
+          where: { id: options.currentUserId },
+          select: { city: true },
+        });
+        resolvedCity = viewer?.city?.trim() || null;
+      }
+      if (resolvedCity) {
+        const cityUsers = await prisma.user.findMany({
+          where: { isActive: true, city: { equals: resolvedCity, mode: 'insensitive' } },
+          select: { id: true },
+        });
+        allowedUserIds = cityUsers.map((u) => u.id);
+      } else {
+        allowedUserIds = [];
+      }
     }
 
     const txWhere: Prisma.PointsTransactionWhereInput = {
       voidedAt: null,
       ...(startDate ? { createdAt: { gte: startDate } } : {}),
       ...(matchingSportIds.length > 0 ? { sportId: { in: matchingSportIds } } : {}),
-      ...(allowedUserIds ? { userId: { in: allowedUserIds } } : {}),
+      ...(allowedUserIds !== null ? { userId: { in: allowedUserIds } } : {}),
     };
 
     const userPointsGroup = await prisma.pointsTransaction.groupBy({
       by: ['userId'],
       where: txWhere,
       _sum: { points: true },
-      orderBy: { _sum: { points: 'desc' } },
+      orderBy: [{ _sum: { points: 'desc' } }, { userId: 'asc' }],
     });
 
-    const totalCount = userPointsGroup.length;
-    const paginatedGroup = userPointsGroup.slice(offset, offset + limit);
-
-    const userIds = paginatedGroup.map((g) => g.userId);
-    const userRecords = await prisma.user.findMany({
-      where: { id: { in: userIds }, isActive: true },
-      select: {
-        id: true,
-        name: true,
-        username: true,
-        avatar: true,
-        city: true,
-        region: true,
-        runningLevel: true,
-      },
-    });
+    const allRankedIds = userPointsGroup.map((g) => g.userId);
+    const userRecords = allRankedIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: allRankedIds }, isActive: true },
+          select: {
+            id: true,
+            name: true,
+            username: true,
+            avatar: true,
+            city: true,
+            region: true,
+            runningLevel: true,
+            settings: {
+              select: { showOnLeaderboard: true, leaderboardAlias: true },
+            },
+          },
+        })
+      : [];
 
     const userMap = new Map(userRecords.map((u) => [u.id, u]));
     const levelSportKey = canonicalId || 'running';
 
-    const entries = paginatedGroup
-      .filter((item) => userMap.has(item.userId))
+    const visibleFull = userPointsGroup
+      .filter((item) => {
+        const u = userMap.get(item.userId);
+        if (!u) return false;
+        return u.settings?.showOnLeaderboard !== false;
+      })
       .map((item, idx) => {
         const u = userMap.get(item.userId)!;
         const points = Math.max(0, item._sum.points || 0);
         const levelProgress = calculateSportLevel(points, levelSportKey);
+        const alias = u.settings?.leaderboardAlias?.trim();
+        const isAnonymous = Boolean(alias);
 
         return {
-          rank: offset + idx + 1,
+          rank: idx + 1,
           id: item.userId,
-          name: u.name || 'Athlete',
-          username: u.username || 'user',
-          avatar: u.avatar || null,
+          name: alias || u.name || 'Athlete',
+          username: isAnonymous ? 'anonymous' : u.username || 'user',
+          avatar: isAnonymous ? null : u.avatar || null,
           city: u.city || null,
           region: u.region || null,
           points,
           level: levelProgress.level,
           progressPercent: levelProgress.progressPercent,
+          isAnonymous,
         };
       });
 
-    // Compute current user's pinned rank
+    // Compute current user's pinned rank (always visible to self even when hidden)
     let myRank: any = null;
     if (options.currentUserId) {
-      const myIdx = userPointsGroup.findIndex((g) => g.userId === options.currentUserId);
       const meUser = await prisma.user.findUnique({
         where: { id: options.currentUserId },
-        select: { id: true, name: true, username: true, avatar: true, city: true, region: true },
+        select: {
+          id: true,
+          name: true,
+          username: true,
+          avatar: true,
+          city: true,
+          region: true,
+          settings: { select: { showOnLeaderboard: true, leaderboardAlias: true } },
+        },
       });
       if (meUser) {
-        const myPoints = myIdx >= 0 ? Math.max(0, userPointsGroup[myIdx]._sum.points || 0) : 0;
+        const myGroup = userPointsGroup.find((g) => g.userId === options.currentUserId);
+        const myPoints = myGroup ? Math.max(0, myGroup._sum.points || 0) : 0;
+        const myVisibleIdx = visibleFull.findIndex((e) => e.id === options.currentUserId);
+        let computedRank = visibleFull.length + 1;
+        if (myVisibleIdx >= 0) {
+          computedRank = visibleFull[myVisibleIdx].rank;
+        } else if (myPoints > 0) {
+          const betterVisibleCount = visibleFull.filter((e) => e.points > myPoints).length;
+          computedRank = betterVisibleCount + 1;
+        }
         const myLevelProgress = calculateSportLevel(myPoints, levelSportKey);
         myRank = {
-          rank: myIdx >= 0 ? myIdx + 1 : totalCount + 1,
+          rank: computedRank,
           id: meUser.id,
-          name: meUser.name,
+          name: meUser.settings?.leaderboardAlias?.trim() || meUser.name,
           username: meUser.username,
           avatar: meUser.avatar,
           city: meUser.city,
@@ -724,8 +796,37 @@ export class PointsService {
           points: myPoints,
           level: myLevelProgress.level,
           progressPercent: myLevelProgress.progressPercent,
+          isHidden: meUser.settings?.showOnLeaderboard === false,
+          isAnonymous: Boolean(meUser.settings?.leaderboardAlias?.trim()),
         };
       }
+    }
+
+    let entries = visibleFull;
+    let nextCursor: string | null = null;
+    let hasMore = false;
+    const totalCount = visibleFull.length;
+
+    if (nearMe && options.currentUserId) {
+      const myVisibleIdx = visibleFull.findIndex((e) => e.id === options.currentUserId);
+      if (myVisibleIdx >= 0) {
+        const start = Math.max(0, myVisibleIdx - 5);
+        const end = Math.min(visibleFull.length, myVisibleIdx + 6);
+        entries = visibleFull.slice(start, end);
+      } else if (myRank) {
+        // User has 0 points or is hidden: return top 11 or bottom 10 near myRank
+        const approxStart = Math.max(0, Math.min(myRank.rank - 6, visibleFull.length - 10));
+        entries = visibleFull.slice(approxStart, approxStart + 11);
+      }
+    } else {
+      let startIdx = offset;
+      if (options.cursor) {
+        const cursorIdx = visibleFull.findIndex((e) => e.id === options.cursor);
+        startIdx = cursorIdx >= 0 ? cursorIdx + 1 : 0;
+      }
+      entries = visibleFull.slice(startIdx, startIdx + limit);
+      hasMore = startIdx + limit < visibleFull.length;
+      nextCursor = hasMore && entries.length > 0 ? entries[entries.length - 1].id : null;
     }
 
     return {
@@ -735,8 +836,12 @@ export class PointsService {
         total: totalCount,
         limit,
         offset,
+        nextCursor,
+        hasMore,
+        nearMe,
         period,
         scope,
+        city: resolvedCity,
         sportId: canonicalId || 'all',
       },
     };

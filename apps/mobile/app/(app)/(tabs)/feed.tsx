@@ -1,8 +1,9 @@
 import {
-  View, Text, StyleSheet, FlatList, ActivityIndicator, SafeAreaView,
+  View, Text, StyleSheet, ActivityIndicator, SafeAreaView,
   TouchableOpacity, Image, Alert, TextInput, Modal, ScrollView,
   Platform
 } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 import { KeyboardAvoidingView, KeyboardToolbar } from 'react-native-keyboard-controller';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -12,12 +13,14 @@ import { getSportConfig } from '@sportup/shared';
 import { postService, type Post, type PostComment, resolveMediaUrl } from '../../../src/services/post.service';
 import { theme } from '../../../src/theme';
 import { Button } from '../../../src/components/common/Button';
+import { FeedCardSkeleton } from '../../../src/components/common/Skeleton';
 import { formatDistanceToNow, differenceInHours } from 'date-fns';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { useState } from 'react';
 import { MentionTextInput, CommentText } from '../../../src/components/common/MentionTextInput';
 import { SportSwitcherChips, type DbSportOption } from '../../../src/components/common/SportSwitcherChips';
 import { sportService } from '../../../src/services/sport.service';
+import { eventExtService } from '../../../src/services/eventExt.service';
 import { Ionicons } from '@expo/vector-icons';
 
 function CommentItem({
@@ -200,6 +203,10 @@ function PostCard({
   const [editImageUri, setEditImageUri] = useState<string | null>(existingImage);
   const [editImageRemoved, setEditImageRemoved] = useState(false);
   const [viewerImage, setViewerImage] = useState<string | null>(null);
+  const [kudosState, setKudosState] = useState<{ given: boolean; count: number }>({
+    given: false,
+    count: (post as any).kudosCount ?? 0,
+  });
   const isOwn = post.authorId === currentUserId;
   const isSportLocked = Boolean(post.eventId || post.runSessionId);
   const sportCfg = getSportConfig(post.sport?.name || 'general');
@@ -215,9 +222,57 @@ function PostCard({
     enabled: showComments,
   });
 
+  const kudosMutation = useMutation({
+    mutationFn: () => eventExtService.toggleKudos(post.runSessionId!),
+    onMutate: () => {
+      setKudosState((prev) => ({
+        given: !prev.given,
+        count: Math.max(0, prev.count + (prev.given ? -1 : 1)),
+      }));
+    },
+    onSuccess: (res) => {
+      setKudosState({ given: res.hasKudos, count: res.count });
+    },
+    onError: () => {
+      setKudosState((prev) => ({
+        given: !prev.given,
+        count: Math.max(0, prev.count + (prev.given ? -1 : 1)),
+      }));
+    },
+  });
+
   const likeMutation = useMutation({
-    mutationFn: () => post.isLiked ? postService.unlikePost(post.id) : postService.likePost(post.id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['feed'] }),
+    mutationFn: (wasLiked: boolean) =>
+      wasLiked ? postService.unlikePost(post.id) : postService.likePost(post.id),
+    onMutate: async (wasLiked: boolean) => {
+      await queryClient.cancelQueries({ queryKey: ['feed'] });
+      const prevQueries = queryClient.getQueriesData<any>({ queryKey: ['feed'] });
+      queryClient.setQueriesData<any>({ queryKey: ['feed'] }, (old: any) => {
+        if (!old?.pages) return old;
+        return {
+          ...old,
+          pages: old.pages.map((page: any) => ({
+            ...page,
+            posts: (page.posts || []).map((p: any) =>
+              p.id === post.id
+                ? {
+                    ...p,
+                    isLiked: !wasLiked,
+                    likesCount: Math.max(0, (p.likesCount ?? 0) + (wasLiked ? -1 : 1)),
+                  }
+                : p
+            ),
+          })),
+        };
+      });
+      return { prevQueries };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prevQueries) {
+        ctx.prevQueries.forEach(([key, data]: [any, any]) => queryClient.setQueryData(key, data));
+      }
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['feed'] }),
   });
 
   const toggleEditMode = () => {
@@ -442,7 +497,7 @@ function PostCard({
       <View style={styles.postActions}>
         <TouchableOpacity
           style={styles.actionBtn}
-          onPress={() => likeMutation.mutate()}
+          onPress={() => likeMutation.mutate(Boolean(post.isLiked))}
           activeOpacity={0.7}
         >
           <Ionicons
@@ -469,6 +524,23 @@ function PostCard({
             {post.commentsCount}
           </Text>
         </TouchableOpacity>
+
+        {post.runSessionId && (
+          <TouchableOpacity
+            style={styles.actionBtn}
+            onPress={() => kudosMutation.mutate()}
+            activeOpacity={0.7}
+          >
+            <Ionicons
+              name={kudosState.given ? 'flame' : 'flame-outline'}
+              size={18}
+              color={kudosState.given ? theme.colors.primary : theme.colors.textMuted}
+            />
+            <Text style={[styles.actionText, kudosState.given && { color: theme.colors.primary }]}>
+              Kudos{kudosState.count > 0 ? ` (${kudosState.count})` : ''}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Comments section */}
@@ -561,8 +633,10 @@ export default function FeedScreen() {
         />
 
         {isLoading ? (
-          <View style={styles.center}>
-            <ActivityIndicator size="large" color={theme.colors.primary} />
+          <View style={styles.list}>
+            <FeedCardSkeleton />
+            <FeedCardSkeleton />
+            <FeedCardSkeleton />
           </View>
         ) : error ? (
           <View style={styles.center}>
@@ -571,7 +645,7 @@ export default function FeedScreen() {
             <Button title="Retry" onPress={() => refetch()} variant="outline" />
           </View>
         ) : (
-          <FlatList
+          <FlashList
             data={posts}
             keyExtractor={(item) => item.id}
             renderItem={({ item }) => (

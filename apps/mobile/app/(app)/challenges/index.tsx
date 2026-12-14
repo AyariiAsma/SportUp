@@ -20,7 +20,7 @@ import { format } from 'date-fns';
 export default function ChallengesScreen() {
   const router = useRouter();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<'all' | 'my'>('all');
+  const [tab, setTab] = useState<'all' | 'my' | 'badges'>('all');
 
   const { data: allChallenges = [], isLoading: allLoading, refetch: refetchAll } = useQuery({
     queryKey: ['challenges-all'],
@@ -30,6 +30,11 @@ export default function ChallengesScreen() {
   const { data: myChallenges = [], isLoading: myLoading, refetch: refetchMy } = useQuery({
     queryKey: ['challenges-my'],
     queryFn: () => challengeService.getMyChallenges(),
+  });
+
+  const { data: badgesSummary, isLoading: badgesLoading, refetch: refetchBadges } = useQuery({
+    queryKey: ['challenges-badges'],
+    queryFn: () => challengeService.getBadgesSummary(),
   });
 
   const { mutate: joinChallenge, isPending: joinPending } = useMutation({
@@ -43,7 +48,13 @@ export default function ChallengesScreen() {
   });
 
   const list = tab === 'all' ? allChallenges : myChallenges;
-  const isLoading = tab === 'all' ? allLoading : myLoading;
+  const isLoading = tab === 'all' ? allLoading : tab === 'my' ? myLoading : badgesLoading;
+
+  const formatTargetUnit = (type: string) => {
+    if (type === 'ELEVATION_GAIN') return 'm';
+    if (type === 'WEEKLY_STREAK') return 'runs';
+    return 'km';
+  };
 
   return (
     <SafeAreaView style={styles.container}>
@@ -72,12 +83,113 @@ export default function ChallengesScreen() {
             My Challenges ({myChallenges.length})
           </Text>
         </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tabItem, tab === 'badges' && styles.tabItemActive]}
+          onPress={() => setTab('badges')}
+        >
+          <Text style={[styles.tabText, tab === 'badges' && styles.tabTextActive]}>
+            Badges & Points
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {isLoading ? (
         <View style={styles.centered}>
           <ActivityIndicator color={theme.colors.primary} size="large" />
         </View>
+      ) : tab === 'badges' ? (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.list}
+          refreshControl={
+            <RefreshControl
+              refreshing={badgesLoading}
+              onRefresh={refetchBadges}
+              tintColor={theme.colors.primary}
+            />
+          }
+        >
+          {/* Transparent Points Ledger Card */}
+          {badgesSummary && (
+            <View style={styles.challengeCard}>
+              <View style={styles.cardHeader}>
+                <View style={[styles.badgeWrap, { backgroundColor: 'rgba(255, 90, 54, 0.16)' }]}>
+                  <Ionicons name="flash" size={24} color={theme.colors.primary} />
+                </View>
+                <View style={styles.headerInfo}>
+                  <Text style={styles.challengeTitle}>Points Ledger</Text>
+                  <Text style={styles.challengeMeta}>
+                    {badgesSummary.pointsLedgerTotal} total pts · +{badgesSummary.pointsThisWeek} pts this week
+                  </Text>
+                </View>
+              </View>
+              {badgesSummary.pointsBreakdownByType.map((row) => (
+                <View key={row.type} style={styles.ledgerRow}>
+                  <Text style={styles.ledgerType}>{row.type.replace(/_/g, ' ')}</Text>
+                  <Text style={styles.ledgerPts}>+{row.points} pts</Text>
+                </View>
+              ))}
+              <View style={styles.ledgerActions}>
+                <TouchableOpacity onPress={() => router.push('/(app)/points/rules' as any)}>
+                  <Text style={styles.ledgerLink}>How Points Work</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => router.push('/(app)/points/history' as any)}>
+                  <Text style={styles.ledgerLink}>Full Ledger →</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
+          {/* Earned & Milestone Badges */}
+          {(badgesSummary?.badges ?? []).map((b) => (
+            <View key={b.badgeKey} style={styles.challengeCard}>
+              <View style={styles.cardHeader}>
+                <View
+                  style={[
+                    styles.badgeWrap,
+                    {
+                      backgroundColor: b.earned
+                        ? 'rgba(34, 197, 94, 0.16)'
+                        : 'rgba(255, 255, 255, 0.06)',
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={(b.icon as any) || 'medal-outline'}
+                    size={26}
+                    color={b.earned ? theme.colors.success : theme.colors.textMuted}
+                  />
+                </View>
+                <View style={styles.headerInfo}>
+                  <Text style={styles.challengeTitle}>{b.title}</Text>
+                  <Text style={styles.challengeDesc}>{b.description}</Text>
+                </View>
+                {b.earned && (
+                  <Ionicons name="checkmark-circle" size={20} color={theme.colors.success} />
+                )}
+              </View>
+              <View style={styles.progressContainer}>
+                <View style={styles.progressInfoRow}>
+                  <Text style={styles.progressLabel}>
+                    {b.progress} / {b.target}
+                  </Text>
+                  <Text style={styles.progressPct}>{b.progressPercentage}%</Text>
+                </View>
+                <View style={styles.progressTrack}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: `${Math.min(b.progressPercentage, 100)}%` as any,
+                        backgroundColor: b.earned ? theme.colors.success : theme.colors.primary,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+            </View>
+          ))}
+        </ScrollView>
       ) : list.length === 0 ? (
         <View style={styles.centered}>
           <Ionicons name="trophy-outline" size={64} color={theme.colors.textMuted} />
@@ -106,6 +218,10 @@ export default function ChallengesScreen() {
               endStr = item.endDate;
             }
 
+            const prog = item.myProgress ?? (item as any).progress ?? 0;
+            const progPct = item.myProgressPercentage ?? (item as any).progressPercentage ?? 0;
+            const joined = tab === 'my' ? true : item.isJoined;
+
             return (
               <View key={item.id} style={styles.challengeCard}>
                 <View style={styles.cardHeader}>
@@ -124,16 +240,17 @@ export default function ChallengesScreen() {
                 <View style={styles.progressContainer}>
                   <View style={styles.progressInfoRow}>
                     <Text style={styles.progressLabel}>
-                      {item.myProgress.toFixed(1)} / {item.targetValue} km
+                      {prog.toFixed(item.type === 'WEEKLY_STREAK' ? 0 : 1)} / {item.targetValue}{' '}
+                      {formatTargetUnit(item.type)}
                     </Text>
-                    <Text style={styles.progressPct}>{item.myProgressPercentage}%</Text>
+                    <Text style={styles.progressPct}>{progPct}%</Text>
                   </View>
                   <View style={styles.progressTrack}>
                     <View
                       style={[
                         styles.progressFill,
                         {
-                          width: `${Math.min(item.myProgressPercentage, 100)}%` as any,
+                          width: `${Math.min(progPct, 100)}%` as any,
                           backgroundColor: item.isCompleted ? theme.colors.success : theme.colors.primary,
                         },
                       ]}
@@ -141,7 +258,7 @@ export default function ChallengesScreen() {
                   </View>
                 </View>
 
-                {!item.isJoined ? (
+                {!joined ? (
                   <TouchableOpacity
                     style={styles.joinBtn}
                     onPress={() => joinChallenge(item.id)}
@@ -264,4 +381,15 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   emptyText: { fontSize: theme.typography.size.xs, color: theme.colors.textMuted, textAlign: 'center' },
+  ledgerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.04)',
+  },
+  ledgerType: { fontSize: 12, color: theme.colors.textSecondary, fontWeight: '600' },
+  ledgerPts: { fontSize: 12, color: theme.colors.primary, fontWeight: '800' },
+  ledgerActions: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 6 },
+  ledgerLink: { fontSize: 12, color: theme.colors.primary, fontWeight: '700' },
 });

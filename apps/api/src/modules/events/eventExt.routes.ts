@@ -109,24 +109,50 @@ export const eventExtRoutes: FastifyPluginAsync = async (fastify: FastifyInstanc
     });
   });
 
-  // GET /events/:id/results - finisher results table
+  // GET /events/:id/results - finisher results table (explicit + linked completed activities)
   fastify.get<{ Params: { id: string } }>('/:id/results', async (request, reply) => {
     await request.jwtVerify();
     const { id: eventId } = request.params;
 
-    const results = await prisma.eventFinisherResult.findMany({
-      where: { eventId },
-      include: {
-        user: {
-          select: { id: true, name: true, username: true, avatar: true },
+    const [explicitResults, linkedSessions] = await Promise.all([
+      prisma.eventFinisherResult.findMany({
+        where: { eventId },
+        include: {
+          user: {
+            select: { id: true, name: true, username: true, avatar: true },
+          },
         },
-      },
-      orderBy: { rank: 'asc' },
-    });
+        orderBy: { rank: 'asc' },
+      }),
+      prisma.runSession.findMany({
+        where: { eventId, status: 'COMPLETED' },
+        include: {
+          user: {
+            select: { id: true, name: true, username: true, avatar: true },
+          },
+        },
+        orderBy: [{ durationSec: 'asc' }, { distanceKm: 'desc' }],
+      }),
+    ]);
+
+    const seenUsers = new Set(explicitResults.map((r) => r.userId));
+    const activityDerived = linkedSessions
+      .filter((s) => !seenUsers.has(s.userId))
+      .map((s, idx) => ({
+        id: `session_${s.id}`,
+        eventId,
+        userId: s.userId,
+        user: s.user,
+        rank: explicitResults.length + idx + 1,
+        finishTimeSec: s.durationSec,
+        distanceKm: s.distanceKm,
+        paceSec: s.avgPaceSec,
+        source: 'LINKED_ACTIVITY',
+      }));
 
     return reply.send({
       success: true,
-      data: results,
+      data: [...explicitResults, ...activityDerived],
     });
   });
 

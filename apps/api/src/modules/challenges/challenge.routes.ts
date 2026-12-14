@@ -3,9 +3,9 @@ import { prisma } from '../../prisma/client';
 import {
   createChallengeSchema,
   challengeQuerySchema,
-  ChallengeType,
-  SportActivityType,
 } from '@sportup/shared';
+import { getUserBadgesAndProgress } from '../../lib/retentionHelpers';
+import { ensureStarterChallengesSeeded } from '../../lib/retentionSeed';
 
 export const challengeRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   // GET /challenges - list challenges
@@ -26,6 +26,12 @@ export const challengeRoutes: FastifyPluginAsync = async (fastify: FastifyInstan
     }
     if (query.clubId) where.clubId = query.clubId;
     if (query.sportType) where.sportType = query.sportType;
+
+    // Auto-ensure starter challenges exist on first access if none are active
+    const existingCount = await prisma.challenge.count();
+    if (existingCount === 0) {
+      await ensureStarterChallengesSeeded(prisma);
+    }
 
     const challenges = await prisma.challenge.findMany({
       where,
@@ -114,6 +120,18 @@ export const challengeRoutes: FastifyPluginAsync = async (fastify: FastifyInstan
     return reply.send({
       success: true,
       data: formatted,
+    });
+  });
+
+  // GET /challenges/badges - earned badges, locked milestone progress, & points ledger summary
+  fastify.get('/badges', async (request, reply) => {
+    await request.jwtVerify();
+    const currentUserId = (request.user as { id: string }).id;
+
+    const summary = await getUserBadgesAndProgress(prisma, currentUserId);
+    return reply.send({
+      success: true,
+      data: summary,
     });
   });
 

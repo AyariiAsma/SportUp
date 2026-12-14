@@ -43,12 +43,38 @@ export const eventService = {
     await api.delete(`/events/${id}`);
   },
 
-  async joinEvent(id: string): Promise<void> {
-    await api.post(`/events/${id}/join`);
+  async joinEvent(id: string): Promise<{ status?: string; waitlisted?: boolean; message?: string }> {
+    const res = await api.post(`/events/${id}/join`);
+    return res.data?.data ?? {};
   },
 
   async leaveEvent(id: string): Promise<void> {
     await api.delete(`/events/${id}/join`);
+  },
+
+  async cancelEvent(id: string): Promise<void> {
+    await api.post(`/events/${id}/cancel`);
+  },
+
+  async markRunningLate(id: string, minutesLate = 10, message?: string): Promise<void> {
+    await api.post(`/events/${id}/late`, { minutesLate, message });
+  },
+
+  async getWeather(id: string): Promise<{
+    available: boolean;
+    temperatureC?: number | null;
+    precipitationProbability?: number | null;
+    windSpeedKmh?: number | null;
+    weatherCode?: number | null;
+    reason?: string;
+  }> {
+    const res = await api.get(`/events/${id}/weather`);
+    return res.data.data;
+  },
+
+  async getResults(id: string): Promise<any[]> {
+    const res = await api.get(`/events/${id}/results`);
+    return res.data.data ?? [];
   },
 
   async getParticipants(eventId: string): Promise<EventParticipant[]> {

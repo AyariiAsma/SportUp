@@ -3,13 +3,12 @@ import {
   View,
   Text,
   StyleSheet,
-  FlatList,
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
   ScrollView,
-  Image,
 } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -18,7 +17,7 @@ import { theme } from '../../../src/theme';
 import { clubService, ClubItem } from '../../../src/services/club.service';
 import { sportService } from '../../../src/services/sport.service';
 import { useAuthStore } from '../../../src/stores/auth.store';
-import { AppTextInput } from '../../../src/components/common';
+import { AppTextInput, ListSkeleton, CachedImage } from '../../../src/components/common';
 
 const PRIVACY_LABELS: Record<string, { label: string; color: string }> = {
   OPEN: { label: 'Open', color: theme.colors.success },
@@ -36,6 +35,7 @@ export default function ClubsScreen() {
   const [search, setSearch] = useState('');
   const [cityFilter, setCityFilter] = useState('');
   const [selectedSportId, setSelectedSportId] = useState<string>('');
+  const [clubTypeFilter, setClubTypeFilter] = useState<'ALL' | 'SPORT_COMMUNITY' | 'LOCAL_CLUB'>('ALL');
 
   const { data: sports = [] } = useQuery({
     queryKey: ['sports'],
@@ -48,15 +48,18 @@ export default function ClubsScreen() {
     refetch: refetchDiscover,
     isRefetching: discoverRefetching,
   } = useQuery({
-    queryKey: ['clubs', 'discover', search, cityFilter, selectedSportId],
+    queryKey: ['clubs', 'discover', search, cityFilter, selectedSportId, clubTypeFilter],
     queryFn: () =>
       clubService.exploreClubs({
         search: search.trim() || undefined,
         city: cityFilter.trim() || undefined,
         sportId: selectedSportId || undefined,
+        type: clubTypeFilter === 'ALL' ? undefined : clubTypeFilter,
         limit: 40,
       }),
   });
+  const canCreateDirectly =
+    isSuperAdmin || (discoverData?.clubCreationPolicy ?? 'LOCAL_CLUBS_OPEN') === 'LOCAL_CLUBS_OPEN';
 
   const {
     data: myData,
@@ -70,7 +73,35 @@ export default function ClubsScreen() {
 
   const joinMutation = useMutation({
     mutationFn: (clubId: string) => clubService.joinClub(clubId),
-    onSuccess: () => {
+    onMutate: async (clubId: string) => {
+      await qc.cancelQueries({ queryKey: ['clubs'] });
+      const prevDiscover = qc.getQueriesData<any>({ queryKey: ['clubs', 'discover'] });
+      qc.setQueriesData<any>({ queryKey: ['clubs', 'discover'] }, (old: any) => {
+        if (!old?.clubs) return old;
+        return {
+          ...old,
+          clubs: old.clubs.map((c: ClubItem) =>
+            c.id === clubId
+              ? {
+                  ...c,
+                  myMembership: {
+                    role: 'MEMBER',
+                    status: c.privacy === 'OPEN' ? 'ACTIVE' : 'PENDING',
+                  },
+                  memberCount: c.privacy === 'OPEN' ? (c.memberCount ?? 0) + 1 : c.memberCount,
+                }
+              : c
+          ),
+        };
+      });
+      return { prevDiscover };
+    },
+    onError: (_e, _id, ctx) => {
+      if (ctx?.prevDiscover) {
+        ctx.prevDiscover.forEach(([key, data]: [any, any]) => qc.setQueryData(key, data));
+      }
+    },
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ['clubs'] });
     },
   });
@@ -84,14 +115,15 @@ export default function ClubsScreen() {
           c.name.toLowerCase().includes(search.trim().toLowerCase()) ||
           (c.city || '').toLowerCase().includes(search.trim().toLowerCase());
         const matchSport = !selectedSportId || c.sportId === selectedSportId;
+        const matchType = clubTypeFilter === 'ALL' || (c.type || 'LOCAL_CLUB') === clubTypeFilter;
         const matchCity =
           !cityFilter.trim() ||
           (c.city || '').toLowerCase().includes(cityFilter.trim().toLowerCase());
-        return matchSearch && matchSport && matchCity;
+        return matchSearch && matchSport && matchType && matchCity;
       });
     }
     return discoverData?.clubs || [];
-  }, [tab, myData, discoverData, search, cityFilter, selectedSportId]);
+  }, [tab, myData, discoverData, search, cityFilter, selectedSportId, clubTypeFilter]);
 
   const isLoading = tab === 'my' ? myLoading : discoverLoading;
   const isRefreshing = tab === 'my' ? myRefetching : discoverRefetching;
@@ -108,7 +140,7 @@ export default function ClubsScreen() {
       >
         <View style={styles.cardTop}>
           {item.avatarUrl ? (
-            <Image source={{ uri: item.avatarUrl }} style={styles.avatar} />
+            <CachedImage source={{ uri: item.avatarUrl }} style={styles.avatar} />
           ) : (
             <View style={[styles.avatar, styles.avatarPlaceholder]}>
               <Ionicons name="people" size={24} color={theme.colors.primary} />
@@ -119,12 +151,17 @@ export default function ClubsScreen() {
               <Text style={styles.clubName} numberOfLines={1}>
                 {item.name}
               </Text>
+              {item.isOfficial || item.type === 'SPORT_COMMUNITY' ? (
+                <View style={[styles.privacyPill, { borderColor: theme.colors.primary + '65', backgroundColor: theme.colors.primary + '1A' }]}>
+                  <Text style={[styles.privacyText, { color: theme.colors.primary }]}>Official</Text>
+                </View>
+              ) : null}
               <View style={[styles.privacyPill, { borderColor: badge.color + '55', backgroundColor: badge.color + '18' }]}>
                 <Text style={[styles.privacyText, { color: badge.color }]}>{badge.label}</Text>
               </View>
             </View>
             <Text style={styles.metaText} numberOfLines={1}>
-              {sportLabel} · {item.city || item.region || 'Tunisia'} · {item.memberCount ?? item.membersCount} members
+              {sportLabel} · {item.type === 'SPORT_COMMUNITY' ? 'Global Community' : item.city || item.region || 'Tunisia'} · {item.memberCount ?? item.membersCount} members
             </Text>
             {item.description ? (
               <Text style={styles.descText} numberOfLines={2}>
@@ -179,10 +216,18 @@ export default function ClubsScreen() {
         <Text style={styles.headerTitle}>Clubs</Text>
         <TouchableOpacity
           style={styles.createActionBtn}
-          onPress={() => router.push('/(app)/club/create' as any)}
+          onPress={() =>
+            router.push({
+              pathname: '/(app)/club/create',
+              params: {
+                ...(selectedSportId ? { defaultSportId: selectedSportId } : {}),
+                ...(cityFilter.trim() ? { defaultCity: cityFilter.trim() } : {}),
+              },
+            } as any)
+          }
         >
           <Ionicons name="add" size={18} color="#fff" />
-          <Text style={styles.createActionText}>{isSuperAdmin ? 'Create' : 'Request'}</Text>
+          <Text style={styles.createActionText}>{canCreateDirectly ? 'Create' : 'Request'}</Text>
         </TouchableOpacity>
       </View>
 
@@ -228,6 +273,26 @@ export default function ClubsScreen() {
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sportChips}>
+          {(
+            [
+              { key: 'ALL', label: 'All Types' },
+              { key: 'SPORT_COMMUNITY', label: 'Sport Communities' },
+              { key: 'LOCAL_CLUB', label: 'Local Clubs' },
+            ] as const
+          ).map((t) => (
+            <TouchableOpacity
+              key={t.key}
+              style={[styles.sportChip, clubTypeFilter === t.key && styles.sportChipActive]}
+              onPress={() => setClubTypeFilter(t.key)}
+            >
+              <Text style={[styles.sportChipText, clubTypeFilter === t.key && styles.sportChipTextActive]}>
+                {t.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sportChips}>
           <TouchableOpacity
             style={[styles.sportChip, !selectedSportId && styles.sportChipActive]}
             onPress={() => setSelectedSportId('')}
@@ -251,11 +316,9 @@ export default function ClubsScreen() {
       </View>
 
       {isLoading ? (
-        <View style={styles.center}>
-          <ActivityIndicator color={theme.colors.primary} size="large" />
-        </View>
+        <ListSkeleton count={4} />
       ) : (
-        <FlatList
+        <FlashList
           data={clubsList}
           keyExtractor={(item) => item.id}
           renderItem={renderClubCard}
@@ -300,10 +363,22 @@ export default function ClubsScreen() {
                 )}
                 <TouchableOpacity
                   style={styles.emptySecondaryBtn}
-                  onPress={() => router.push('/(app)/club/create' as any)}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/(app)/club/create',
+                      params: {
+                        ...(selectedSportId ? { defaultSportId: selectedSportId } : {}),
+                        ...(cityFilter.trim() ? { defaultCity: cityFilter.trim() } : {}),
+                      },
+                    } as any)
+                  }
                 >
                   <Text style={styles.emptySecondaryText}>
-                    {isSuperAdmin ? 'Create Club' : 'Request a Club'}
+                    {canCreateDirectly
+                      ? cityFilter.trim()
+                        ? `Create the first club in ${cityFilter.trim()}`
+                        : 'Create the first club in your city'
+                      : 'Request a Club'}
                   </Text>
                 </TouchableOpacity>
               </View>

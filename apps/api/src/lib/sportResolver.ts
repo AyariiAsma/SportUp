@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { POST_CATEGORY_SPORTS } from '@sportup/shared';
+import { ensureAllSportCommunitiesSeeded } from './sportCommunitySync';
 
 export function sportSlugFromActivityType(sportType?: string | null): string {
   switch (sportType) {
@@ -47,6 +48,7 @@ export async function ensureAllSportsSeeded(db: PrismaClient): Promise<void> {
       },
     });
   }
+  await ensureAllSportCommunitiesSeeded(db);
 }
 
 /**

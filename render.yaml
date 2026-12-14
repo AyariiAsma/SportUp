@@ -10,7 +10,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm install --include=dev && npm run build --workspace=apps/api
-    startCommand: cd apps/api && node dist/server.js
+    startCommand: cd apps/api && npx prisma migrate deploy && node dist/server.js
     healthCheckPath: /api/v1/health
     envVars:
       - key: DATABASE_URL
@@ -43,3 +43,5 @@ services:
         sync: false
       - key: ADMIN_EMAILS
         value: ayariasma14@gmail.com
+      - key: SENTRY_DSN
+        sync: false

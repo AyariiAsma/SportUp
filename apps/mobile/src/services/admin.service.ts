@@ -190,4 +190,14 @@ export const adminService = {
     const res = await api.get('/admin/audit-logs', { params });
     return res.data.data;
   },
+
+  async listFeedback(params?: { status?: string; category?: string; page?: number }) {
+    const res = await api.get('/admin/feedback', { params });
+    return res.data.data;
+  },
+
+  async updateFeedback(id: string, body: { status: string; adminNotes?: string }) {
+    const res = await api.patch(`/admin/feedback/${id}`, body);
+    return res.data.data;
+  },
 };

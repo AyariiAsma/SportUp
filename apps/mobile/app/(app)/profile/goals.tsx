@@ -22,8 +22,19 @@ import { theme } from '../../../src/theme';
 import { AppTextInput } from '../../../src/components/common/AppTextInput';
 import { StickyActionBar } from '../../../src/components/common/StickyActionBar';
 import { analyticsService, AthleteGoalItem } from '../../../src/services/analytics.service';
-import { SportActivityType } from '@sportup/shared';
+import { SportActivityType, StreakSummary } from '@sportup/shared';
 import { format } from 'date-fns';
+
+const SPORT_FILTERS: Array<{ label: string; value?: SportActivityType }> = [
+  { label: 'All Sports', value: undefined },
+  { label: 'Run', value: SportActivityType.RUN },
+  { label: 'Trail', value: SportActivityType.TRAIL_RUN },
+  { label: 'Ride', value: SportActivityType.RIDE },
+  { label: 'Walk', value: SportActivityType.WALK },
+  { label: 'Hike', value: SportActivityType.HIKE },
+];
+
+const GOAL_SPORT_OPTIONS = SPORT_FILTERS.filter((s): s is { label: string; value: SportActivityType } => Boolean(s.value));
 
 const GOAL_TARGET_LABELS: Record<string, string> = {
   DISTANCE_KM: 'Distance (km)',
@@ -48,46 +59,89 @@ function CircularProgress({
   color: string;
   strokeWidth: number;
 }) {
-  // Simple View-based approximation (no SVG library required)
-  const r = (size - strokeWidth * 2) / 2;
-  const circumference = 2 * Math.PI * r;
-  const filled = Math.min(pct / 100, 1);
+  const clamped = Math.max(0, Math.min(100, pct));
+  const half = size / 2;
+  const rightDeg = clamped <= 50 ? (clamped / 50) * 180 - 180 : 0;
+  const leftDeg = clamped > 50 ? ((clamped - 50) / 50) * 180 - 180 : -180;
 
   return (
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      {/* Background ring */}
+      {/* Track */}
       <View
         style={{
           position: 'absolute',
           width: size,
           height: size,
-          borderRadius: size / 2,
+          borderRadius: half,
           borderWidth: strokeWidth,
-          borderColor: 'rgba(255,255,255,0.08)',
+          borderColor: 'rgba(255,255,255,0.09)',
         }}
       />
-      {/* Foreground arc (we simulate with a colored ring clipped by opacity fade) */}
-      {filled > 0 && (
+      {/* Right Half Ring (0 -> 50%) */}
+      <View style={{ position: 'absolute', right: 0, width: half, height: size, overflow: 'hidden' }}>
         <View
           style={{
             position: 'absolute',
+            left: -half,
             width: size,
             height: size,
-            borderRadius: size / 2,
-            borderWidth: strokeWidth,
-            borderColor: color,
-            opacity: filled,
+            transform: [{ rotate: `${rightDeg}deg` }],
           }}
-        />
+        >
+          <View
+            style={{
+              position: 'absolute',
+              right: 0,
+              width: half,
+              height: size,
+              overflow: 'hidden',
+            }}
+          >
+            <View
+              style={{
+                width: size,
+                height: size,
+                marginLeft: -half,
+                borderRadius: half,
+                borderWidth: strokeWidth,
+                borderColor: color,
+              }}
+            />
+          </View>
+        </View>
+      </View>
+      {/* Left Half Ring (50 -> 100%) */}
+      {clamped > 50 && (
+        <View style={{ position: 'absolute', left: 0, width: half, height: size, overflow: 'hidden' }}>
+          <View
+            style={{
+              width: size,
+              height: size,
+              transform: [{ rotate: `${leftDeg}deg` }],
+            }}
+          >
+            <View style={{ width: half, height: size, overflow: 'hidden' }}>
+              <View
+                style={{
+                  width: size,
+                  height: size,
+                  borderRadius: half,
+                  borderWidth: strokeWidth,
+                  borderColor: color,
+                }}
+              />
+            </View>
+          </View>
+        </View>
       )}
-      <Text style={{ fontSize: 14, fontWeight: '700', color: theme.colors.text }}>
-        {Math.round(pct)}%
+      <Text style={{ fontSize: 13, fontWeight: '800', color: theme.colors.text }}>
+        {Math.round(clamped)}%
       </Text>
     </View>
   );
 }
 
-function GoalCard({ goal }: { goal: AthleteGoalItem }) {
+function GoalCard({ goal, onDelete }: { goal: AthleteGoalItem; onDelete: (id: string) => void }) {
   const pct = Math.min(goal.progressPercentage, 100);
   const color = goal.isCompleted ? theme.colors.success : theme.colors.primary;
   let endStr = '';
@@ -107,7 +161,9 @@ function GoalCard({ goal }: { goal: AthleteGoalItem }) {
       </View>
       <View style={styles.goalInfo}>
         <View style={styles.goalTitleRow}>
-          <Text style={styles.goalPeriod}>{periodLabel}</Text>
+          <Text style={styles.goalPeriod}>
+            {periodLabel} · {goal.sportType}
+          </Text>
           {goal.isCompleted && (
             <Ionicons name="checkmark-circle" size={16} color={theme.colors.success} />
           )}
@@ -118,6 +174,13 @@ function GoalCard({ goal }: { goal: AthleteGoalItem }) {
         </Text>
         <Text style={styles.goalEnd}>Ends {endStr}</Text>
       </View>
+      <TouchableOpacity
+        onPress={() => onDelete(goal.id)}
+        hitSlop={8}
+        accessibilityLabel="Delete goal"
+      >
+        <Ionicons name="trash-outline" size={18} color={theme.colors.textMuted} />
+      </TouchableOpacity>
     </View>
   );
 }
@@ -125,35 +188,49 @@ function GoalCard({ goal }: { goal: AthleteGoalItem }) {
 export default function GoalsScreen() {
   const router = useRouter();
   const qc = useQueryClient();
+  const [selectedFilterSport, setSelectedFilterSport] = useState<SportActivityType | undefined>(undefined);
   const [modalVisible, setModalVisible] = useState(false);
+  const [sportType, setSportType] = useState<SportActivityType>(SportActivityType.RUN);
   const [targetType, setTargetType] = useState<'DISTANCE_KM' | 'DURATION_MIN' | 'ACTIVITIES_COUNT'>('DISTANCE_KM');
   const [period, setPeriod] = useState<'WEEKLY' | 'MONTHLY' | 'YEARLY'>('WEEKLY');
   const [targetValue, setTargetValue] = useState('');
 
-  const { data: goals = [], isLoading, isError, refetch } = useQuery<AthleteGoalItem[]>({
-    queryKey: ['goals'],
-    queryFn: () => analyticsService.getGoals(),
+  const { data, isLoading, isError, refetch } = useQuery<{
+    goals: AthleteGoalItem[];
+    streaks: StreakSummary;
+  }>({
+    queryKey: ['goals', selectedFilterSport ?? 'ALL'],
+    queryFn: () => analyticsService.getGoalsWithStreaks(selectedFilterSport),
   });
+
+  const goals = data?.goals ?? [];
+  const streaks = data?.streaks;
 
   const { mutate: createGoal, isPending } = useMutation({
     mutationFn: () => {
       const val = parseFloat(targetValue);
       if (isNaN(val) || val <= 0) throw new Error('Enter a valid target value');
       const now = new Date();
+      let startDate = new Date(now);
       let endDate: Date;
       if (period === 'WEEKLY') {
-        endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (7 - now.getDay()));
+        const day = now.getDay();
+        const diffToMon = day === 0 ? -6 : 1 - day;
+        startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMon, 0, 0, 0);
+        endDate = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + 6, 23, 59, 59);
       } else if (period === 'MONTHLY') {
-        endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+        startDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0);
+        endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
       } else {
-        endDate = new Date(now.getFullYear(), 11, 31);
+        startDate = new Date(now.getFullYear(), 0, 1, 0, 0, 0);
+        endDate = new Date(now.getFullYear(), 11, 31, 23, 59, 59);
       }
       return analyticsService.createGoal({
-        sportType: SportActivityType.RUN,
+        sportType,
         period: period as any,
         targetType: targetType as any,
         targetValue: val,
-        startDate: now.toISOString(),
+        startDate: startDate.toISOString(),
         endDate: endDate.toISOString(),
       });
     },
@@ -167,6 +244,24 @@ export default function GoalsScreen() {
     },
   });
 
+  const handleDeleteGoal = (id: string) => {
+    Alert.alert('Delete Goal', 'Remove this training goal?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await analyticsService.deleteGoal(id);
+            qc.invalidateQueries({ queryKey: ['goals'] });
+          } catch {
+            Alert.alert('Error', 'Could not delete goal');
+          }
+        },
+      },
+    ]);
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       {/* Header */}
@@ -174,11 +269,34 @@ export default function GoalsScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
           <Ionicons name="arrow-back" size={22} color={theme.colors.text} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Training Goals</Text>
+        <Text style={styles.headerTitle}>Goals & Streaks</Text>
         <TouchableOpacity onPress={() => setModalVisible(true)} style={styles.addBtn}>
           <Ionicons name="add" size={22} color={theme.colors.primary} />
         </TouchableOpacity>
       </View>
+
+      {/* Sport Filter Strip */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.filterScroll}
+        contentContainerStyle={styles.filterContent}
+      >
+        {SPORT_FILTERS.map((sf) => {
+          const active = selectedFilterSport === sf.value;
+          return (
+            <TouchableOpacity
+              key={sf.label}
+              onPress={() => setSelectedFilterSport(sf.value)}
+              style={[styles.filterChip, active && styles.filterChipActive]}
+            >
+              <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                {sf.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
 
       {isLoading ? (
         <View style={styles.centered}>
@@ -192,30 +310,66 @@ export default function GoalsScreen() {
             <Text style={styles.retryBtnText}>Retry</Text>
           </TouchableOpacity>
         </View>
-      ) : goals.length === 0 ? (
-        <View style={styles.centered}>
-          <Ionicons name="flag-outline" size={64} color={theme.colors.textMuted} />
-          <Text style={styles.emptyTitle}>No goals set</Text>
-          <Text style={styles.emptyText}>Set a goal to track your training progress.</Text>
-          <TouchableOpacity style={styles.createGoalBtn} onPress={() => setModalVisible(true)}>
-            <Text style={styles.createGoalBtnText}>Create a Goal</Text>
-          </TouchableOpacity>
-        </View>
       ) : (
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.list}
-        >
-          <Text style={styles.subtitle}>
-            {goals.filter((g) => g.isCompleted).length} of {goals.length} goals completed
-          </Text>
-          {goals.map((g) => (
-            <GoalCard key={g.id} goal={g} />
-          ))}
-          <TouchableOpacity style={styles.addGoalInline} onPress={() => setModalVisible(true)}>
-            <Ionicons name="add-circle-outline" size={18} color={theme.colors.primary} />
-            <Text style={styles.addGoalInlineText}>Add another goal</Text>
-          </TouchableOpacity>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.list}>
+          {/* Streaks Summary Banner */}
+          {streaks && (
+            <View style={styles.streakCard}>
+              <View style={styles.streakHeader}>
+                <Ionicons name="flame" size={18} color="#F59E0B" />
+                <Text style={styles.streakTitle}>Activity Streaks</Text>
+              </View>
+              <View style={styles.streakRow}>
+                <View style={styles.streakStat}>
+                  <Text style={styles.streakNum}>{streaks.currentDayStreak}d</Text>
+                  <Text style={styles.streakSub}>Current</Text>
+                </View>
+                <View style={styles.streakStat}>
+                  <Text style={styles.streakNum}>{streaks.longestDayStreak}d</Text>
+                  <Text style={styles.streakSub}>Best</Text>
+                </View>
+                <View style={styles.streakStat}>
+                  <Text style={styles.streakNum}>{streaks.currentWeekStreak}w</Text>
+                  <Text style={styles.streakSub}>Weekly</Text>
+                </View>
+              </View>
+              {streaks.perSport.length > 0 && (
+                <View style={styles.perSportWrap}>
+                  {streaks.perSport.map((ps) => (
+                    <View key={ps.sportType} style={styles.perSportPill}>
+                      <Text style={styles.perSportText}>
+                        {ps.sportType}: {ps.currentDayStreak}d streak · {ps.activeDaysThisWeek}/7d · {ps.fiveKStreakCount}×5K
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+
+          {goals.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Ionicons name="flag-outline" size={48} color={theme.colors.textMuted} />
+              <Text style={styles.emptyTitle}>No goals set</Text>
+              <Text style={styles.emptyText}>Set a weekly or monthly distance or time goal.</Text>
+              <TouchableOpacity style={styles.createGoalBtn} onPress={() => setModalVisible(true)}>
+                <Text style={styles.createGoalBtnText}>Create a Goal</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <>
+              <Text style={styles.subtitle}>
+                {goals.filter((g) => g.isCompleted).length} of {goals.length} goals completed
+              </Text>
+              {goals.map((g) => (
+                <GoalCard key={g.id} goal={g} onDelete={handleDeleteGoal} />
+              ))}
+              <TouchableOpacity style={styles.addGoalInline} onPress={() => setModalVisible(true)}>
+                <Ionicons name="add-circle-outline" size={18} color={theme.colors.primary} />
+                <Text style={styles.addGoalInlineText}>Add another goal</Text>
+              </TouchableOpacity>
+            </>
+          )}
         </ScrollView>
       )}
 
@@ -236,6 +390,28 @@ export default function GoalsScreen() {
                 <Text style={styles.modalTitle} maxFontSizeMultiplier={1.3}>
                   New Training Goal
                 </Text>
+
+                <Text style={styles.inputLabel} maxFontSizeMultiplier={1.3}>
+                  Sport
+                </Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View style={styles.chipRow}>
+                    {GOAL_SPORT_OPTIONS.map((sp) => (
+                      <TouchableOpacity
+                        key={sp.value}
+                        onPress={() => setSportType(sp.value)}
+                        style={[styles.chip, { minWidth: 68 }, sportType === sp.value && styles.chipActive]}
+                      >
+                        <Text
+                          style={[styles.chipText, sportType === sp.value && styles.chipTextActive]}
+                          maxFontSizeMultiplier={1.3}
+                        >
+                          {sp.label}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </ScrollView>
 
                 <Text style={styles.inputLabel} maxFontSizeMultiplier={1.3}>
                   Period
@@ -514,4 +690,50 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   saveBtnText: { color: '#fff', fontWeight: '700', fontSize: theme.typography.size.sm },
+  filterScroll: { maxHeight: 46 },
+  filterContent: { paddingHorizontal: theme.spacing.md, paddingVertical: 6, gap: 8 },
+  filterChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  filterChipActive: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
+  filterChipText: { fontSize: 12, fontWeight: '600', color: theme.colors.textMuted },
+  filterChipTextActive: { color: '#fff', fontWeight: '700' },
+  streakCard: {
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.border.radius.lg,
+    padding: theme.spacing.md,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.25)',
+    marginBottom: 8,
+    gap: 10,
+  },
+  streakHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  streakTitle: { fontSize: 14, fontWeight: '800', color: theme.colors.text },
+  streakRow: { flexDirection: 'row', justifyContent: 'space-around' },
+  streakStat: { alignItems: 'center' },
+  streakNum: { fontSize: 20, fontWeight: '800', color: '#F59E0B' },
+  streakSub: { fontSize: 11, color: theme.colors.textMuted, marginTop: 2 },
+  perSportWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  perSportPill: {
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  perSportText: { fontSize: 11, color: theme.colors.textSecondary, fontWeight: '600' },
+  emptyCard: {
+    alignItems: 'center',
+    padding: 28,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.border.radius.lg,
+    gap: 10,
+  },
 });

@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { prisma } from '../../prisma/client';
 import { NotificationType } from '@sportup/shared';
+import { canDispatchPushToUser, sendExpoPushBatch } from '../../lib/push';
 
 export const kudosRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   // POST /runs/:id/kudos - toggle kudos
@@ -46,15 +47,30 @@ export const kudosRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) 
         where: { id: currentUserId },
         select: { name: true },
       });
+      const notifTitle = 'New Kudos!';
+      const notifBody = `${giver?.name || 'Someone'} gave kudos to your activity "${session.title}"`;
       await prisma.notification.create({
         data: {
           userId: session.userId,
           type: NotificationType.ACTIVITY_KUDOS,
-          title: 'New Kudos!',
-          body: `${giver?.name || 'Someone'} gave kudos to your activity "${session.title}"`,
+          title: notifTitle,
+          body: notifBody,
           data: { runSessionId, actorId: currentUserId },
         },
       });
+
+      const pushPerm = await canDispatchPushToUser(prisma, session.userId, 'notifyKudos');
+      if (pushPerm.allowed && pushPerm.expoPushToken) {
+        sendExpoPushBatch([
+          {
+            to: pushPerm.expoPushToken,
+            title: notifTitle,
+            body: notifBody,
+            data: { type: NotificationType.ACTIVITY_KUDOS, runSessionId, actorId: currentUserId },
+            sound: 'default',
+          },
+        ]).catch(() => {});
+      }
     }
 
     const count = await prisma.activityKudos.count({ where: { runSessionId } });

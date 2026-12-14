@@ -74,20 +74,25 @@ export function normalizeClubPrivacy(input: {
 
 export async function getClubCreationPolicy(
   db: DbClient
-): Promise<'ADMIN_ONLY' | 'ANY_USER_WITH_APPROVAL'> {
+): Promise<'LOCAL_CLUBS_OPEN' | 'ADMIN_ONLY' | 'ANY_USER_WITH_APPROVAL'> {
   const row = await db.appSetting.findUnique({ where: { key: 'clubCreationPolicy' } });
-  if (row && (row.value === 'ANY_USER_WITH_APPROVAL' || row.value === 'ADMIN_ONLY')) {
+  if (
+    row &&
+    (row.value === 'LOCAL_CLUBS_OPEN' ||
+      row.value === 'ANY_USER_WITH_APPROVAL' ||
+      row.value === 'ADMIN_ONLY')
+  ) {
     return row.value;
   }
   const envVal = process.env.CLUB_CREATION_POLICY;
-  if (envVal === 'ANY_USER_WITH_APPROVAL') return 'ANY_USER_WITH_APPROVAL';
-  return ClubCreationPolicy.ADMIN_ONLY;
+  if (envVal === 'ADMIN_ONLY' || envVal === 'ANY_USER_WITH_APPROVAL') return envVal;
+  return ClubCreationPolicy.LOCAL_CLUBS_OPEN;
 }
 
 export async function setClubCreationPolicy(
   db: DbClient,
-  policy: 'ADMIN_ONLY' | 'ANY_USER_WITH_APPROVAL'
-): Promise<'ADMIN_ONLY' | 'ANY_USER_WITH_APPROVAL'> {
+  policy: 'LOCAL_CLUBS_OPEN' | 'ADMIN_ONLY' | 'ANY_USER_WITH_APPROVAL'
+): Promise<'LOCAL_CLUBS_OPEN' | 'ADMIN_ONLY' | 'ANY_USER_WITH_APPROVAL'> {
   await db.appSetting.upsert({
     where: { key: 'clubCreationPolicy' },
     create: { key: 'clubCreationPolicy', value: policy },

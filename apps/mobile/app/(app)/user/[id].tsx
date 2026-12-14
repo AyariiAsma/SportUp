@@ -6,6 +6,7 @@ import { userSearchService } from '../../../src/services/user.service';
 import { chatService } from '../../../src/services/chat.service';
 import { theme } from '../../../src/theme';
 import { Button } from '../../../src/components/common/Button';
+import { ListSkeleton } from '../../../src/components/common/Skeleton';
 import { resolveMediaUrl } from '../../../src/services/post.service';
 import type { UserProfile } from '@sportup/shared';
 
@@ -29,9 +30,26 @@ export default function UserProfileScreen() {
     enabled: !!id,
   });
 
+  const applyOptimisticFollow = async (nextFollowing: boolean) => {
+    await queryClient.cancelQueries({ queryKey: ['userProfile', id] });
+    const prev = queryClient.getQueryData<UserProfile>(['userProfile', id]);
+    if (prev) {
+      queryClient.setQueryData<UserProfile>(['userProfile', id], {
+        ...prev,
+        isFollowing: nextFollowing,
+        followersCount: Math.max(0, (prev.followersCount ?? 0) + (nextFollowing ? 1 : -1)),
+      });
+    }
+    return { prev };
+  };
+
   const followMutation = useMutation({
     mutationFn: () => userSearchService.followUser(id!),
-    onSuccess: () => {
+    onMutate: () => applyOptimisticFollow(true),
+    onError: (_e, _v, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['userProfile', id], ctx.prev);
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['userProfile', id] });
       queryClient.invalidateQueries({ queryKey: ['profile', 'me'] });
       queryClient.invalidateQueries({ queryKey: ['following', currentUser?.id] });
@@ -40,7 +58,11 @@ export default function UserProfileScreen() {
 
   const unfollowMutation = useMutation({
     mutationFn: () => userSearchService.unfollowUser(id!),
-    onSuccess: () => {
+    onMutate: () => applyOptimisticFollow(false),
+    onError: (_e, _v, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(['userProfile', id], ctx.prev);
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['userProfile', id] });
       queryClient.invalidateQueries({ queryKey: ['profile', 'me'] });
       queryClient.invalidateQueries({ queryKey: ['following', currentUser?.id] });
@@ -69,9 +91,7 @@ export default function UserProfileScreen() {
   if (isLoading) {
     return (
       <SafeAreaView style={styles.container}>
-        <View style={styles.loadingWrap}>
-          <ActivityIndicator size="large" color={theme.colors.primary} />
-        </View>
+        <ListSkeleton count={4} />
       </SafeAreaView>
     );
   }

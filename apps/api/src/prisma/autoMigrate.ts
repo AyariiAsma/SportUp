@@ -4,7 +4,6 @@ import path from 'path';
 import { prisma } from './client';
 import { backfillNullPostSports, ensureAllSportsSeeded } from '../lib/sportResolver';
 import { bootstrapAdminsFromEnv } from '../lib/adminBootstrap';
-import { ensureDemoClubsSeeded } from '../lib/demoClubsSeed';
 
 const LEGACY_BASELINE_MIGRATIONS = [
   '20260817120942_sportup',
@@ -255,10 +254,9 @@ export async function autoMigrate() {
 
   try {
     await ensureAllSportsSeeded(prisma);
-    const seededClubs = await ensureDemoClubsSeeded(prisma);
     const promoted = await bootstrapAdminsFromEnv(prisma);
     console.log(
-      `✅ Startup seed/bootstrap complete (demoClubsSeeded=${seededClubs}, ADMIN_EMAILS promoted=${promoted})`
+      `✅ Startup seed/bootstrap complete (ADMIN_EMAILS promoted=${promoted})`
     );
   } catch (seedErr: any) {
     console.warn('⚠️ Startup seed/bootstrap warning:', seedErr?.message || seedErr);

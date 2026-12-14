@@ -6,7 +6,6 @@ import {
   SafeAreaView,
   TouchableOpacity,
   Alert,
-  Switch,
 } from 'react-native';
 import {
   KeyboardAvoidingView,
@@ -25,9 +24,12 @@ import {
 import { theme } from '../../../src/theme';
 import { sportService } from '../../../src/services/sport.service';
 import { activityService } from '../../../src/services/activity.service';
+import { privacyService } from '../../../src/services/privacy.service';
+import { trackTelemetryEvent } from '../../../src/services/telemetry';
 import { SportSwitcherChips } from '../../../src/components/common/SportSwitcherChips';
 import { AppTextInput } from '../../../src/components/common/AppTextInput';
 import { StickyActionBar } from '../../../src/components/common/StickyActionBar';
+import { ActivityVisibilityPicker } from '../../../src/components/common/ActivityVisibilityPicker';
 import { Button } from '../../../src/components/common/Button';
 
 function mapConfigToActivityType(cfg: SportConfig): SportActivityType {
@@ -81,8 +83,19 @@ export default function MultiSportTrackScreen() {
   const [result, setResult] = useState<'WIN' | 'DRAW' | 'LOSS'>('WIN');
   const [manualMinutes, setManualMinutes] = useState('60');
 
-  const [postToFeed, setPostToFeed] = useState(true);
+  const [visibility, setVisibility] = useState<ActivityVisibility>(ActivityVisibility.PUBLIC);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    privacyService
+      .getPrivacySettings()
+      .then((s) => {
+        if (s?.defaultActivityVisibility) {
+          setVisibility(s.defaultActivityVisibility);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (sports.length > 0 && !selectedSportId) {
@@ -133,7 +146,7 @@ export default function MultiSportTrackScreen() {
         sportId: selectedSportId || undefined,
         sportType: mapConfigToActivityType(selectedConfig),
         trackingMode: 'TIMER',
-        visibility: postToFeed ? ActivityVisibility.PUBLIC : ActivityVisibility.ONLY_ME,
+        visibility,
         status: ActivityStatus.COMPLETED,
         distanceKm,
         durationSec: elapsedSec,
@@ -156,6 +169,7 @@ export default function MultiSportTrackScreen() {
       queryClient.invalidateQueries({ queryKey: ['activities'] });
       queryClient.invalidateQueries({ queryKey: ['feed'] });
       queryClient.invalidateQueries({ queryKey: ['my-points'] });
+      trackTelemetryEvent('run_saved', { sportType: mapConfigToActivityType(selectedConfig), trackingMode: 'TIMER', visibility });
       const ptsMsg =
         res.pointsAwarded && res.pointsAwarded > 0
           ? ` (+${res.pointsAwarded} pts!)`
@@ -184,7 +198,7 @@ export default function MultiSportTrackScreen() {
         sportId: selectedSportId || undefined,
         sportType: mapConfigToActivityType(selectedConfig),
         trackingMode: 'MANUAL_SCORE',
-        visibility: postToFeed ? ActivityVisibility.PUBLIC : ActivityVisibility.ONLY_ME,
+        visibility,
         status: ActivityStatus.COMPLETED,
         distanceKm: 0,
         durationSec: durationMin * 60,
@@ -208,6 +222,7 @@ export default function MultiSportTrackScreen() {
       queryClient.invalidateQueries({ queryKey: ['activities'] });
       queryClient.invalidateQueries({ queryKey: ['feed'] });
       queryClient.invalidateQueries({ queryKey: ['my-points'] });
+      trackTelemetryEvent('run_saved', { sportType: mapConfigToActivityType(selectedConfig), trackingMode: 'MANUAL_SCORE', visibility });
       const ptsMsg =
         res.pointsAwarded && res.pointsAwarded > 0
           ? ` (+${res.pointsAwarded} pts!)`
@@ -351,10 +366,7 @@ export default function MultiSportTrackScreen() {
               </>
             )}
 
-            <View style={styles.switchRow}>
-              <Text style={styles.switchLabel}>Post to Community Feed</Text>
-              <Switch value={postToFeed} onValueChange={setPostToFeed} trackColor={{ true: theme.colors.primary }} />
-            </View>
+            <ActivityVisibilityPicker value={visibility} onChange={setVisibility} />
           </View>
         )}
 
@@ -398,10 +410,7 @@ export default function MultiSportTrackScreen() {
               ))}
             </View>
 
-            <View style={styles.switchRow}>
-              <Text style={styles.switchLabel}>Post to Community Feed</Text>
-              <Switch value={postToFeed} onValueChange={setPostToFeed} trackColor={{ true: theme.colors.primary }} />
-            </View>
+            <ActivityVisibilityPicker value={visibility} onChange={setVisibility} />
           </View>
         )}
       </KeyboardAwareScrollView>

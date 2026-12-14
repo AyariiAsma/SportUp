@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import * as Sentry from '@sentry/node';
 import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
 import rateLimit from '@fastify/rate-limit';
@@ -26,6 +27,10 @@ import { partnerRoutes } from './modules/partners/partner.routes';
 import { chatRoutes } from './modules/chat/chat.routes';
 import { pointsRoutes } from './modules/points/points.routes';
 import { adminRoutes } from './modules/admin/admin.routes';
+import { beaconRoutes } from './modules/privacy/beacon.routes';
+import { growthRoutes, legalRoutes } from './modules/growth/growth.routes';
+import { billingRoutes } from './modules/billing/billing.routes';
+import { routeBuilderRoutes } from './modules/routes/routeBuilder.routes';
 import { requireAdmin } from './lib/requireAdmin';
 import { autoMigrate } from './prisma/autoMigrate';
 import { getMailDiagnosticStatus } from './lib/mailer';
@@ -34,6 +39,14 @@ const PORT = parseInt(process.env.PORT || '3000', 10);
 const HOST = process.env.HOST || '0.0.0.0';
 
 export async function buildServer() {
+  if (process.env.SENTRY_DSN && !Sentry.getClient()) {
+    Sentry.init({
+      dsn: process.env.SENTRY_DSN,
+      environment: process.env.NODE_ENV || 'development',
+      tracesSampleRate: 0.1,
+    });
+  }
+
   const app = Fastify({
     logger: {
       level: process.env.NODE_ENV === 'development' ? 'info' : 'warn',
@@ -149,6 +162,9 @@ export async function buildServer() {
     }
 
     const statusCode = error.statusCode || 500;
+    if (statusCode >= 500 && process.env.SENTRY_DSN) {
+      Sentry.captureException(error);
+    }
     return reply.status(statusCode).send({
       success: false,
       message: statusCode === 500 ? 'Internal server error' : error.message,
@@ -182,6 +198,11 @@ export async function buildServer() {
   await app.register(chatRoutes, { prefix: '/api/v1' });
   await app.register(pointsRoutes, { prefix: '/api/v1/points' });
   await app.register(pointsRoutes, { prefix: '/api/v1' });
+  await app.register(beaconRoutes, { prefix: '/api/v1/beacon' });
+  await app.register(growthRoutes, { prefix: '/api/v1/growth' });
+  await app.register(legalRoutes, { prefix: '/legal' });
+  await app.register(billingRoutes, { prefix: '/api/v1/billing' });
+  await app.register(routeBuilderRoutes, { prefix: '/api/v1/custom-routes' });
   await app.register(adminRoutes, { prefix: '/api/v1/admin' });
 
   return app;

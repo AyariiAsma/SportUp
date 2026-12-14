@@ -1,0 +1,10 @@
+-- Phase 3 Retention: per-category notification toggles and quiet hours
+ALTER TABLE "user_settings"
+  ADD COLUMN IF NOT EXISTS "notifyKudos" BOOLEAN NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS "notifyComments" BOOLEAN NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS "notifyChallenges" BOOLEAN NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS "notifyWeeklyRecap" BOOLEAN NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS "quietHoursEnabled" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS "quietHoursStart" TEXT NOT NULL DEFAULT '22:00',
+  ADD COLUMN IF NOT EXISTS "quietHoursEnd" TEXT NOT NULL DEFAULT '07:00',
+  ADD COLUMN IF NOT EXISTS "timezoneOffsetMin" INTEGER NOT NULL DEFAULT 0;

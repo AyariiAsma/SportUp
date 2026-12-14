@@ -16,7 +16,8 @@ import { Button } from '../../../src/components/common/Button';
 import { format, formatDistanceToNow } from 'date-fns';
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { useState, useRef } from 'react';
-import { getSportConfig, type EventComment } from '@sportup/shared';
+import { getSportConfig, buildInviteLinks, type EventComment } from '@sportup/shared';
+import { maybeRequestStoreReview } from '../../../src/utils/storeReview';
 import ViewShot from 'react-native-view-shot';
 import * as Sharing from 'expo-sharing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -50,6 +51,32 @@ export default function EventDetailScreen() {
   });
   const event = rawEvent as any;
 
+  const { data: weather } = useQuery({
+    queryKey: ['event-weather', id],
+    queryFn: () => eventService.getWeather(id as string),
+    enabled: Boolean(event?.lat && event?.lng),
+    staleTime: 300_000,
+  });
+
+  const lateMutation = useMutation({
+    mutationFn: () => eventService.markRunningLate(id as string, 10),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['event', id] });
+      Alert.alert('Notified', 'The organizer has been notified that you are running ~10 min late.');
+    },
+    onError: () => Alert.alert('Error', 'Could not update running late status'),
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: () => eventService.cancelEvent(id as string),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['event', id] });
+      queryClient.invalidateQueries({ queryKey: ['events'] });
+      Alert.alert('Event Cancelled', 'All participants have been notified.');
+    },
+    onError: () => Alert.alert('Error', 'Could not cancel event'),
+  });
+
   const joinMutation = useMutation({
     mutationFn: () => eventService.joinEvent(id as string),
     onMutate: async () => {
@@ -78,11 +105,15 @@ export default function EventDetailScreen() {
       }
       return { previous };
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['event', id] });
       queryClient.invalidateQueries({ queryKey: ['events'] });
       queryClient.invalidateQueries({ queryKey: ['my-events'] });
-      Alert.alert('🎉 Joined!', "You're now registered for this run. See you there!");
+      if (res?.waitlisted) {
+        Alert.alert('Added to Waitlist', 'This run is full — you will be auto-promoted if a spot opens!');
+      } else {
+        Alert.alert('🎉 Joined!', "You're now registered for this run. See you there!");
+      }
     },
     onError: (err: any, _vars, context) => {
       if (context?.previous) {
@@ -139,6 +170,7 @@ export default function EventDetailScreen() {
       queryClient.invalidateQueries({ queryKey: ['profile'] });
       if (result?.attendance === 'PRESENT') {
         Alert.alert('Presence confirmed', `Runner earned ${result.pointsAwarded} rank points.`);
+        maybeRequestStoreReview('EVENT_FINISHED').catch(() => {});
       }
     },
     onError: (err: any) => {
@@ -166,7 +198,8 @@ export default function EventDetailScreen() {
       .filter(Boolean)
       .join(', ') || 'See location in app';
 
-    const shareMessage = `🏃 ${event.title}\n\n${event.distanceKm ? `📏 ${event.distanceKm} KM\n` : ''}📍 ${fullAddress}\n🗓 ${format(new Date(event.startAt), 'EEEE, MMMM d')}\n⏰ ${format(new Date(event.startAt), 'h:mm a')}\n\nJoin us on SportUp!`;
+    const inviteLink = buildInviteLinks({ type: 'event', id: event.id, label: event.title });
+    const shareMessage = `🏃 ${event.title}\n\n${event.distanceKm ? `📏 ${event.distanceKm} KM\n` : ''}📍 ${fullAddress}\n🗓 ${format(new Date(event.startAt), 'EEEE, MMMM d')}\n⏰ ${format(new Date(event.startAt), 'h:mm a')}\n\nJoin this event on SportUp: ${inviteLink.deepLink}`;
 
     try {
       if (viewShotRef.current && viewShotRef.current.capture) {
@@ -378,6 +411,16 @@ export default function EventDetailScreen() {
               )}
             </View>
           </View>
+
+          {weather?.available && (
+            <View style={styles.weatherCard}>
+              <Ionicons name="partly-sunny-outline" size={20} color={theme.colors.secondary} />
+              <Text style={styles.weatherText}>
+                Forecast at start: {weather.temperatureC != null ? `${Math.round(weather.temperatureC)}°C` : '--'} ·{' '}
+                Rain {weather.precipitationProbability ?? 0}% · Wind {weather.windSpeedKmh ?? 0} km/h
+              </Text>
+            </View>
+          )}
 
           {/* ── Sport-specific metadata (config-driven) ── */}
           {(() => {
@@ -696,8 +739,35 @@ export default function EventDetailScreen() {
                   isLoading={deleteMutation.isPending}
                   style={[styles.flexBtn, { borderColor: theme.colors.error }]}
                 />
-                <Button title="Share" variant="outline" onPress={shareEvent} style={styles.flexBtn} />
+                <Button
+                  title="Share"
+                  variant="outline"
+                  onPress={shareEvent}
+                  style={styles.flexBtn}
+                />
+                {event.status !== 'CANCELLED' && (
+                  <Button
+                    title="Cancel"
+                    variant="outline"
+                    isLoading={cancelMutation.isPending}
+                    onPress={() =>
+                      Alert.alert('Cancel Event?', 'Participants will receive a cancellation notification.', [
+                        { text: 'Keep Event', style: 'cancel' },
+                        { text: 'Cancel Event', style: 'destructive', onPress: () => cancelMutation.mutate() },
+                      ])
+                    }
+                    style={[styles.flexBtn, { borderColor: theme.colors.error }]}
+                  />
+                )}
               </View>
+            </View>
+          ) : event.myStatus === 'WAITLISTED' ? (
+            <View style={styles.actionRow}>
+              <View style={[styles.joinedPill, { backgroundColor: 'rgba(245,158,11,0.16)' }]}>
+                <Text style={[styles.joinedText, { color: '#FBBF24' }]}>⏳ On Waitlist</Text>
+              </View>
+              <Button title="Leave" variant="outline" onPress={() => leaveMutation.mutate()} isLoading={leaveMutation.isPending} style={styles.flexBtn} />
+              <Button title="Share" variant="outline" onPress={shareEvent} style={styles.flexBtn} />
             </View>
           ) : event.isJoined ? (
             <View style={{ gap: 12, width: '100%' }}>
@@ -709,17 +779,23 @@ export default function EventDetailScreen() {
                 <View style={styles.joinedPill}>
                   <Text style={styles.joinedText}>✓ You're in!</Text>
                 </View>
+                <Button
+                  title={event.isRunningLate ? 'Late Sent' : 'Running Late'}
+                  variant="outline"
+                  onPress={() => lateMutation.mutate()}
+                  disabled={event.isRunningLate || lateMutation.isPending}
+                  style={styles.flexBtn}
+                />
                 <Button title="Leave" variant="outline" onPress={() => leaveMutation.mutate()} isLoading={leaveMutation.isPending} style={styles.flexBtn} />
-                <Button title="Share" variant="outline" onPress={shareEvent} style={styles.flexBtn} />
               </View>
             </View>
           ) : (
             <View style={styles.actionRow}>
               <Button
-                title={spotsLeft === 0 ? 'Run Full' : 'Join Run'}
+                title={spotsLeft === 0 ? 'Join Waitlist' : 'Join Run'}
                 onPress={() => joinMutation.mutate()}
                 isLoading={joinMutation.isPending}
-                disabled={spotsLeft === 0}
+                disabled={event.status === 'CANCELLED'}
                 style={styles.flexBtn}
               />
               <Button title="Share" variant="outline" onPress={shareEvent} style={styles.flexBtn} />
@@ -836,4 +912,18 @@ const styles = StyleSheet.create({
   eventLikeText: { color: theme.colors.textSecondary, fontFamily: theme.typography.fontFamily.semiBold, fontSize: theme.typography.size.md },
   eventLikeTextActive: { color: theme.colors.primary },
   eventLikeCount: { color: theme.colors.textMuted, fontFamily: theme.typography.fontFamily.medium, fontSize: theme.typography.size.md },
+  weatherCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: 'rgba(42,183,202,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(42,183,202,0.28)',
+    marginHorizontal: theme.spacing.md,
+    marginBottom: theme.spacing.md,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  weatherText: { flex: 1, color: theme.colors.textSecondary, fontSize: 12, fontWeight: '600' },
 });

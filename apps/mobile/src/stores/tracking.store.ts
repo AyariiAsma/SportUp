@@ -7,7 +7,8 @@ import {
   isValidGpsPoint,
   haversineDistance,
   smoothCoordinate,
-  calculateElevationGainLoss,
+  stepIncrementalElevation,
+  type IncrementalElevationState,
   calculateCalories,
 } from '@sportup/shared';
 import { activityService } from '../services/activity.service';
@@ -87,6 +88,37 @@ function computeGpsQuality(accuracy: number | null | undefined): GpsSignalQualit
 
 let stationaryCounter = 0;
 let lastPersistTimestamp = 0;
+let elevationState: IncrementalElevationState = {
+  gainM: 0,
+  lossM: 0,
+  lastValidAlt: null,
+  accumulatedDiff: 0,
+};
+
+function persistSnapshotIfDue(state: TrackingState, force = false) {
+  if (state.trackingStatus === 'IDLE' || state.trackingStatus === 'FINISHED') return;
+  const now = Date.now();
+  if (!force && now - lastPersistTimestamp <= 5000) return;
+  lastPersistTimestamp = now;
+  activityService.saveActiveSessionSnapshot({
+    clientSessionId: state.clientSessionId,
+    sportType: state.sportType,
+    eventId: state.eventId,
+    eventTitle: state.eventTitle,
+    startTime: state.startTime,
+    distanceKm: state.distanceKm,
+    durationSec: state.durationSec,
+    movingDurationSec: state.movingDurationSec,
+    avgPaceSec: state.avgPaceSec,
+    avgSpeedKmh: state.avgSpeedKmh,
+    maxSpeedKmh: state.maxSpeedKmh,
+    elevationGainM: state.elevationGainM,
+    elevationLossM: state.elevationLossM,
+    calories: state.calories,
+    route: state.route,
+    splits: state.splits,
+  });
+}
 
 export const useTrackingStore = create<TrackingState>((set, get) => ({
   trackingStatus: 'IDLE',
@@ -125,6 +157,8 @@ export const useTrackingStore = create<TrackingState>((set, get) => ({
 
   startTracking: (eventId, eventTitle) => {
     stationaryCounter = 0;
+    lastPersistTimestamp = 0;
+    elevationState = { gainM: 0, lossM: 0, lastValidAlt: null, accumulatedDiff: 0 };
     const nowIso = new Date().toISOString();
     const newSessionId = generateUUID();
 
@@ -184,6 +218,9 @@ export const useTrackingStore = create<TrackingState>((set, get) => ({
   },
 
   discardTracking: () => {
+    stationaryCounter = 0;
+    lastPersistTimestamp = 0;
+    elevationState = { gainM: 0, lossM: 0, lastValidAlt: null, accumulatedDiff: 0 };
     set({
       trackingStatus: 'IDLE',
       distanceKm: 0,
@@ -223,30 +260,7 @@ export const useTrackingStore = create<TrackingState>((set, get) => ({
       calories,
     });
 
-    // Crash recovery auto-save every 5 seconds while active
-    const now = Date.now();
-    if (now - lastPersistTimestamp > 5000) {
-      lastPersistTimestamp = now;
-      const state = get();
-      activityService.saveActiveSessionSnapshot({
-        clientSessionId: state.clientSessionId,
-        sportType: state.sportType,
-        eventId: state.eventId,
-        eventTitle: state.eventTitle,
-        startTime: state.startTime,
-        distanceKm: state.distanceKm,
-        durationSec: nextDuration,
-        movingDurationSec: nextMoving,
-        avgPaceSec,
-        avgSpeedKmh,
-        maxSpeedKmh: state.maxSpeedKmh,
-        elevationGainM: state.elevationGainM,
-        elevationLossM: state.elevationLossM,
-        calories,
-        route: state.route,
-        splits: state.splits,
-      });
-    }
+    persistSnapshotIfDue(get());
   },
 
   processLocationPoint: (location) => {
@@ -287,7 +301,9 @@ export const useTrackingStore = create<TrackingState>((set, get) => ({
     };
 
     if (!lastPoint) {
+      elevationState = stepIncrementalElevation(elevationState, newPoint.altitude, 2.5);
       set({ route: [newPoint] });
+      persistSnapshotIfDue(get(), true);
       return;
     }
 
@@ -320,9 +336,10 @@ export const useTrackingStore = create<TrackingState>((set, get) => ({
     const newTotalDistanceKm = distanceKm + deltaMeters / 1000;
     const updatedRoute = [...route, newPoint];
 
-    // 4. Elevation Gain / Loss
-    const altitudes = updatedRoute.map((p) => p.altitude);
-    const { gainM, lossM } = calculateElevationGainLoss(altitudes, 2.5);
+    // 4. Elevation Gain / Loss (O(1) incremental hysteresis)
+    elevationState = stepIncrementalElevation(elevationState, newPoint.altitude, 2.5);
+    const gainM = Math.round(elevationState.gainM);
+    const lossM = Math.round(elevationState.lossM);
 
     // 5. Current Pace & Speed
     const paceForSegment = deltaMeters > 0 ? dtSec / (deltaMeters / 1000) : 0;
@@ -372,11 +389,17 @@ export const useTrackingStore = create<TrackingState>((set, get) => ({
       elevationLossM: lossM,
       splits: updatedSplits,
     });
+    persistSnapshotIfDue(get());
   },
 
   checkForCrashedSession: async () => {
     const snapshot = await activityService.getActiveSessionSnapshot();
-    if (snapshot && snapshot.distanceKm > 0.05 && snapshot.route && snapshot.route.length > 2) {
+    if (
+      snapshot &&
+      (snapshot.distanceKm > 0.02 ||
+        (snapshot.route && snapshot.route.length >= 2) ||
+        snapshot.durationSec >= 30)
+    ) {
       set({ crashedSession: snapshot });
     }
   },
@@ -384,6 +407,15 @@ export const useTrackingStore = create<TrackingState>((set, get) => ({
   restoreCrashedSession: () => {
     const { crashedSession } = get();
     if (!crashedSession) return;
+    stationaryCounter = 0;
+    const restoredRoute: LocationPoint[] = crashedSession.route || [];
+    const lastAlt = restoredRoute.length > 0 ? restoredRoute[restoredRoute.length - 1].altitude ?? null : null;
+    elevationState = {
+      gainM: crashedSession.elevationGainM || 0,
+      lossM: crashedSession.elevationLossM || 0,
+      lastValidAlt: lastAlt,
+      accumulatedDiff: 0,
+    };
 
     set({
       trackingStatus: 'PAUSED',

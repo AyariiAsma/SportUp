@@ -1,14 +1,21 @@
 import { FastifyInstance } from 'fastify';
+import * as Sentry from '@sentry/node';
 import { prisma } from '../../prisma/client';
 import {
   analyticsDashboardQuerySchema,
   createGoalSchema,
+  goalQuerySchema,
+  weeklyRecapQuerySchema,
+  telemetryEventSchema,
   calculateWeeklyTrainingLoad,
   formatPace,
   PRType,
   SportActivityType,
   PersonalRecordItem,
 } from '@sportup/shared';
+import { computeActivityStreaks, computeWeeklyRecap } from '../../lib/retentionHelpers';
+import { canDispatchPushToUser, sendExpoPushBatch } from '../../lib/push';
+import { getUserEntitlement, requirePremiumFeature } from '../../lib/entitlements';
 
 function formatPRValue(type: PRType, val: number): string {
   switch (type) {
@@ -154,10 +161,14 @@ export async function analyticsRoutes(app: FastifyInstance) {
       elevationGainM: Math.round(stats.elevationGainM),
     }));
 
+    const entitlement = await getUserEntitlement(prisma, userId);
+
     return reply.status(200).send({
       success: true,
       data: {
         period,
+        isPremium: entitlement.isPremium,
+        heatmapLocked: !entitlement.isPremium && heatmapPoints.length > 0,
         summary: {
           totalDistanceKm: parseFloat(totalDistanceKm.toFixed(2)),
           totalDurationSec,
@@ -168,7 +179,86 @@ export async function analyticsRoutes(app: FastifyInstance) {
         },
         trainingLoad,
         timeline,
-        heatmapPoints: heatmapPoints.slice(0, 1000), // capped for performance
+        heatmapPoints: entitlement.isPremium ? heatmapPoints.slice(0, 2000) : heatmapPoints.slice(0, 15),
+      },
+    });
+  });
+
+  // ─── 1b. Optional Premium Analytics (ACWR Training Load & Full Heatmap) ──
+  app.get('/premium-insights', async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    if (!(await requirePremiumFeature(prisma, userId, 'advanced_analytics', reply))) {
+      return;
+    }
+
+    const query = analyticsDashboardQuerySchema.parse(request.query);
+    const now = new Date();
+    const days28Ago = new Date(now.getTime() - 28 * 86_400_000);
+    const days7Ago = new Date(now.getTime() - 7 * 86_400_000);
+
+    const where: any = { userId, status: 'COMPLETED' };
+    if (query.sportType) where.sportType = query.sportType;
+
+    const allActivities = await prisma.runSession.findMany({
+      where,
+      orderBy: { startTime: 'desc' },
+      take: 250,
+      select: {
+        startTime: true,
+        distanceKm: true,
+        durationSec: true,
+        avgPaceSec: true,
+        elevationGainM: true,
+        route: true,
+      },
+    });
+
+    const acuteActivities = allActivities.filter((a) => a.startTime >= days7Ago);
+    const chronicActivities = allActivities.filter((a) => a.startTime >= days28Ago);
+
+    const acuteLoad = calculateWeeklyTrainingLoad(
+      acuteActivities.map((a) => ({ durationSec: a.durationSec, distanceKm: a.distanceKm }))
+    ).score;
+    const chronicTotal = calculateWeeklyTrainingLoad(
+      chronicActivities.map((a) => ({ durationSec: a.durationSec, distanceKm: a.distanceKm }))
+    ).score;
+    const chronicWeeklyAvg = chronicTotal > 0 ? parseFloat((chronicTotal / 4).toFixed(1)) : 0;
+    const acwrRatio =
+      chronicWeeklyAvg > 0 ? parseFloat((acuteLoad / chronicWeeklyAvg).toFixed(2)) : acuteLoad > 0 ? 1.2 : 0;
+
+    const acwrZone =
+      acwrRatio === 0
+        ? 'IDLE'
+        : acwrRatio < 0.8
+        ? 'DETRAINING'
+        : acwrRatio <= 1.3
+        ? 'SWEET_SPOT'
+        : 'HIGH_STRAIN';
+
+    const heatmapPoints: Array<{ lat: number; lng: number }> = [];
+    for (const act of allActivities) {
+      if (Array.isArray(act.route)) {
+        for (let i = 0; i < act.route.length; i++) {
+          if (i !== 0 && i !== act.route.length - 1 && i % 4 !== 0) continue;
+          const pt = act.route[i] as any;
+          if (pt?.latitude != null && pt?.longitude != null) {
+            heatmapPoints.push({ lat: pt.latitude, lng: pt.longitude });
+            if (heatmapPoints.length >= 3000) break;
+          }
+        }
+      }
+      if (heatmapPoints.length >= 3000) break;
+    }
+
+    return reply.status(200).send({
+      success: true,
+      data: {
+        acuteLoad,
+        chronicWeeklyAvg,
+        acwrRatio,
+        acwrZone,
+        analyzedActivities: allActivities.length,
+        heatmapPoints,
       },
     });
   });
@@ -204,21 +294,29 @@ export async function analyticsRoutes(app: FastifyInstance) {
     });
   });
 
-  // ─── 3. Athlete Goals Management ─────────────────────────
+  // ─── 3. Athlete Goals Management & Streaks ─────────────────
   app.get('/goals', async (request, reply) => {
     const { id: userId } = request.user as { id: string };
+    const query = goalQuerySchema.parse(request.query);
 
-    const goals = await prisma.athleteGoal.findMany({
-      where: { userId },
-      orderBy: { startDate: 'desc' },
-    });
+    const goalWhere: any = { userId };
+    if (query.sportType) goalWhere.sportType = query.sportType;
 
-    // Refresh current values from activities
+    const [goals, streaks] = await Promise.all([
+      prisma.athleteGoal.findMany({
+        where: goalWhere,
+        orderBy: { startDate: 'desc' },
+      }),
+      computeActivityStreaks(prisma, userId, query.sportType),
+    ]);
+
+    // Refresh current values from completed activities
     const updatedGoals = await Promise.all(
       goals.map(async (goal) => {
         const activities = await prisma.runSession.findMany({
           where: {
             userId,
+            status: 'COMPLETED',
             sportType: goal.sportType,
             startTime: { gte: goal.startDate, lte: goal.endDate },
           },
@@ -244,7 +342,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       })
     );
 
-    return reply.status(200).send({ success: true, data: updatedGoals });
+    return reply.status(200).send({ success: true, data: updatedGoals, streaks });
   });
 
   app.post('/goals', async (request, reply) => {
@@ -264,5 +362,105 @@ export async function analyticsRoutes(app: FastifyInstance) {
     });
 
     return reply.status(201).send({ success: true, data: goal });
+  });
+
+  app.delete<{ Params: { id: string } }>('/goals/:id', async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const { id } = request.params;
+
+    const deleted = await prisma.athleteGoal.deleteMany({
+      where: { id, userId },
+    });
+
+    if (deleted.count === 0) {
+      return reply.status(404).send({ success: false, message: 'Goal not found' });
+    }
+
+    return reply.status(200).send({ success: true });
+  });
+
+  // ─── 3b. Activity Streaks & Weekly Recap ─────────────────
+  app.get('/streaks', async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const query = goalQuerySchema.parse(request.query);
+    const streaks = await computeActivityStreaks(prisma, userId, query.sportType);
+    return reply.status(200).send({ success: true, data: streaks });
+  });
+
+  app.get('/weekly-recap', async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const query = weeklyRecapQuerySchema.parse(request.query);
+    const recap = await computeWeeklyRecap(prisma, userId, query.sportType);
+    return reply.status(200).send({ success: true, data: recap });
+  });
+
+  app.post('/weekly-recap/dispatch', async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const recap = await computeWeeklyRecap(prisma, userId);
+
+    const settings = await prisma.userSettings.findUnique({ where: { userId } });
+    if (settings && settings.notifyWeeklyRecap === false) {
+      return reply.status(200).send({
+        success: true,
+        dispatched: false,
+        reason: 'Weekly recap disabled by user settings',
+        data: recap,
+      });
+    }
+
+    const title = 'Your Weekly Recap 📊';
+    await prisma.notification.create({
+      data: {
+        userId,
+        type: 'POINTS_EARNED',
+        title,
+        body: recap.headline,
+        data: { kind: 'WEEKLY_RECAP', weekEnd: recap.weekEnd, pointsEarned: recap.pointsEarned },
+      },
+    });
+
+    const pushPerm = await canDispatchPushToUser(prisma, userId, 'notifyWeeklyRecap');
+    let pushSent = false;
+    if (pushPerm.allowed && pushPerm.expoPushToken) {
+      await sendExpoPushBatch([
+        {
+          to: pushPerm.expoPushToken,
+          title,
+          body: recap.headline,
+          data: { kind: 'WEEKLY_RECAP' },
+          sound: 'default',
+        },
+      ]);
+      pushSent = true;
+    }
+
+    return reply.status(200).send({
+      success: true,
+      dispatched: true,
+      pushSent,
+      data: recap,
+    });
+  });
+
+  // ─── 3. Lightweight Product Telemetry Events ───────────
+  app.post('/events', async (request, reply) => {
+    const { id: userId } = request.user as { id: string };
+    const body = telemetryEventSchema.parse(request.body);
+
+    app.log.info(
+      { telemetryEvent: body.name, userId, properties: body.properties ?? {} },
+      'product_telemetry_event'
+    );
+
+    if (process.env.SENTRY_DSN) {
+      Sentry.addBreadcrumb({
+        category: 'telemetry',
+        message: body.name,
+        level: 'info',
+        data: { userId, ...(body.properties ?? {}) },
+      });
+    }
+
+    return reply.status(202).send({ success: true });
   });
 }

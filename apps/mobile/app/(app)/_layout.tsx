@@ -1,9 +1,16 @@
 import { useEffect } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
+import NetInfo from '@react-native-community/netinfo';
+import * as Notifications from 'expo-notifications';
 import { useAuthStore } from '../../src/stores/auth.store';
 import { useLocationStore } from '../../src/stores/location.store';
 import { useOnboardingStore } from '../../src/stores/onboarding.store';
+import { useOfflineSyncStore } from '../../src/stores/offlineSync.store';
+import { useUnreadStore } from '../../src/stores/unread.store';
+import { AppErrorBoundary } from '../../src/components/common/AppErrorBoundary';
+import { ServerWakeBanner } from '../../src/components/common/ServerWakeBanner';
+import { initMobileSentry } from '../../src/services/telemetry';
 import { theme } from '../../src/theme';
 import { ActivityIndicator, View, StyleSheet, AppState } from 'react-native';
 import { api } from '../../src/services/api';
@@ -14,13 +21,63 @@ export default function AppLayout() {
   const { user, isAuthenticated, isLoading: authLoading } = useAuthStore();
   const { hasLocation } = useLocationStore();
   const { hasCompletedOnboarding, loadOnboardingState } = useOnboardingStore();
+  const { refreshPendingCount, flushOfflineQueue } = useOfflineSyncStore();
+  const refreshUnread = useUnreadStore((s) => s.refreshUnread);
   const router = useRouter();
   const segments = useSegments();
 
-  // Load persisted onboarding state on mount
+  // Initialize Sentry (if DSN configured) & load persisted onboarding state on mount
   useEffect(() => {
+    initMobileSentry();
     loadOnboardingState();
+    refreshPendingCount();
   }, []);
+
+  // Deep-link push notification taps directly to chat, event, or beacon screen
+  useEffect(() => {
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response.notification.request.content.data as any;
+      if (data?.conversationId) {
+        router.push(`/(app)/chat/${data.conversationId}` as any);
+      } else if (data?.eventId) {
+        router.push(`/(app)/event/${data.eventId}` as any);
+      } else if (data?.screen === 'points') {
+        router.push('/(app)/points' as any);
+      }
+    });
+    return () => sub.remove();
+  }, [router]);
+
+  // Auto-flush queued offline workouts & poll unread count every 15s while active
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    flushOfflineQueue();
+    refreshUnread();
+
+    const unreadInterval = setInterval(() => {
+      refreshUnread();
+    }, 15_000);
+
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        flushOfflineQueue();
+        refreshUnread();
+      }
+    });
+
+    const netSub = NetInfo.addEventListener((netState) => {
+      if (netState.isConnected && netState.isInternetReachable !== false) {
+        flushOfflineQueue();
+        refreshUnread();
+      }
+    });
+
+    return () => {
+      clearInterval(unreadInterval);
+      appStateSub.remove();
+      netSub();
+    };
+  }, [isAuthenticated]);
 
   // Presence heartbeat: mark user as online while app is active
   useEffect(() => {
@@ -73,14 +130,19 @@ export default function AppLayout() {
   }
 
   return (
-    <KeyboardProvider>
-      <Stack screenOptions={{ 
-        headerShown: false,
-        contentStyle: { backgroundColor: theme.colors.background }
-      }}>
-        <Stack.Screen name="(tabs)" />
-      </Stack>
-    </KeyboardProvider>
+    <AppErrorBoundary>
+      <KeyboardProvider>
+        <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+          <ServerWakeBanner />
+          <Stack screenOptions={{ 
+            headerShown: false,
+            contentStyle: { backgroundColor: theme.colors.background }
+          }}>
+            <Stack.Screen name="(tabs)" />
+          </Stack>
+        </View>
+      </KeyboardProvider>
+    </AppErrorBoundary>
   );
 }
 

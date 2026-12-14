@@ -1,16 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { pointsService } from './points.service';
-import { SPORT_SCORING_CONFIG } from '@sportup/shared';
-
-const leaderboardQuerySchema = z.object({
-  sportId: z.string().optional(),
-  period: z.enum(['week', 'month', 'all']).optional().default('all'),
-  scope: z.enum(['global', 'friends', 'club']).optional().default('global'),
-  clubId: z.string().optional(),
-  limit: z.coerce.number().int().min(1).max(100).optional(),
-  offset: z.coerce.number().int().min(0).optional(),
-});
+import { SPORT_SCORING_CONFIG, leaderboardQuerySchema } from '@sportup/shared';
 
 const historyQuerySchema = z.object({
   sportId: z.string().optional(),
@@ -44,9 +35,22 @@ export async function pointsRoutes(app: FastifyInstance) {
   // ─── GET /users/:userId/points (public athlete points breakdown) ───
   app.get('/users/:userId/points', async (request, reply) => {
     const { userId } = request.params as { userId: string };
-    const data = await pointsService.getPublicUserPointsBreakdown(userId);
+    let viewerId: string | undefined;
+    try {
+      await request.jwtVerify();
+      viewerId = (request.user as any)?.id;
+    } catch {
+      // Public visitor
+    }
+    const data = await pointsService.getPublicUserPointsBreakdown(userId, viewerId);
     if (!data) {
       return reply.status(404).send({ success: false, message: 'User not found' });
+    }
+    if ((data as any).isPrivate) {
+      return reply.status(403).send({
+        success: false,
+        message: 'This athlete has hidden their leaderboard breakdown',
+      });
     }
     return reply.send({ success: true, data });
   });
@@ -82,7 +86,10 @@ export async function pointsRoutes(app: FastifyInstance) {
       sportId: parsed.sportId,
       period: parsed.period,
       scope: parsed.scope,
+      city: parsed.city,
       clubId: parsed.clubId,
+      nearMe: parsed.nearMe,
+      cursor: parsed.cursor,
       currentUserId,
       limit: parsed.limit,
       offset: parsed.offset,

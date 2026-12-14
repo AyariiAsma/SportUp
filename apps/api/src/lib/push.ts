@@ -1,9 +1,97 @@
-interface ExpoPushMessage {
+import { PrismaClient } from '@prisma/client';
+
+export interface ExpoPushMessage {
   to: string;
   title: string;
   body: string;
   data?: Record<string, unknown>;
   sound?: 'default' | null;
+}
+
+export type PushCategoryKey =
+  | 'notifyEventInvite'
+  | 'notifyEventReminder'
+  | 'notifyPostLike'
+  | 'notifyNewFollower'
+  | 'notifyNearbyEvent'
+  | 'notifyMentions'
+  | 'notifyPartnerRequest'
+  | 'notifyMessages'
+  | 'notifyFollowActivity'
+  | 'notifyKudos'
+  | 'notifyComments'
+  | 'notifyChallenges'
+  | 'notifyWeeklyRecap';
+
+function parseHHMMToMinutes(hhmm: string): number {
+  const [hStr, mStr] = hhmm.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 0;
+  return ((h * 60 + m) % 1440 + 1440) % 1440;
+}
+
+/**
+ * Checks if `now` falls within user's configured quiet hours (in their timezone offset).
+ * Handles overnight intervals such as 22:00 -> 07:00 cleanly.
+ */
+export function isWithinQuietHours(
+  settings: {
+    quietHoursEnabled?: boolean;
+    quietHoursStart?: string;
+    quietHoursEnd?: string;
+    timezoneOffsetMin?: number;
+  } | null | undefined,
+  now: Date = new Date()
+): boolean {
+  if (!settings?.quietHoursEnabled) return false;
+
+  const startMin = parseHHMMToMinutes(settings.quietHoursStart || '22:00');
+  const endMin = parseHHMMToMinutes(settings.quietHoursEnd || '07:00');
+  if (startMin === endMin) return false;
+
+  const offsetMin = settings.timezoneOffsetMin ?? 0;
+  // timezoneOffsetMin uses JS getTimezoneOffset convention or signed UTC offset:
+  // we treat timezoneOffsetMin as signed minutes east of UTC (e.g. +60 for CET)
+  const localMs = now.getTime() + offsetMin * 60_000;
+  const localDate = new Date(localMs);
+  const currentMin = localDate.getUTCHours() * 60 + localDate.getUTCMinutes();
+
+  if (startMin < endMin) {
+    return currentMin >= startMin && currentMin < endMin;
+  }
+  // Overnight wrap (e.g., 22:00 -> 07:00)
+  return currentMin >= startMin || currentMin < endMin;
+}
+
+/**
+ * Checks whether a single user should receive an Expo push for a given notification category,
+ * honoring per-category opt-outs and quiet hours.
+ */
+export async function canDispatchPushToUser(
+  prisma: PrismaClient,
+  userId: string,
+  category?: PushCategoryKey,
+  now: Date = new Date()
+): Promise<{ allowed: boolean; expoPushToken: string | null }> {
+  const [user, settings] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { expoPushToken: true, isActive: true } }),
+    prisma.userSettings.findUnique({ where: { userId } }),
+  ]);
+
+  if (!user || !user.isActive || !user.expoPushToken) {
+    return { allowed: false, expoPushToken: null };
+  }
+
+  if (category && settings && settings[category] === false) {
+    return { allowed: false, expoPushToken: user.expoPushToken };
+  }
+
+  if (isWithinQuietHours(settings, now)) {
+    return { allowed: false, expoPushToken: user.expoPushToken };
+  }
+
+  return { allowed: true, expoPushToken: user.expoPushToken };
 }
 
 /**
