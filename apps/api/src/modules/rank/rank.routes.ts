@@ -1,13 +1,14 @@
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma/client';
 import { buildRank } from './rank.service';
+import { requireFeature } from '../../lib/featureFlags';
 
 export async function rankRoutes(app: FastifyInstance) {
   // ─── Leaderboard ──────────────────────────────────────
   // Returns users ranked by rankScore, highest first.
   // Public — no auth required so anyone can share/view the board.
 
-  app.get('/leaderboard', async (request, reply) => {
+  app.get('/leaderboard', { preHandler: [requireFeature('leaderboard')] }, async (request, reply) => {
     const { limit = '50', offset = '0' } = request.query as {
       limit?: string;
       offset?: string;
@@ -64,7 +65,7 @@ export async function rankRoutes(app: FastifyInstance) {
   // ─── Single User Rank ─────────────────────────────────
   // Useful for profile deep-links: fetch the rank position of one user.
 
-  app.get('/users/:userId', async (request, reply) => {
+  app.get('/users/:userId', { preHandler: [requireFeature('points')] }, async (request, reply) => {
     const { userId } = request.params as { userId: string };
 
     const user = await prisma.user.findUnique({

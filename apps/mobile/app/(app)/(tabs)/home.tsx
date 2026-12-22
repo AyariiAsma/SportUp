@@ -23,6 +23,9 @@ import { analyticsService } from '../../../src/services/analytics.service';
 import { UnreadBadge } from '../../../src/components/common/UnreadBadge';
 import { WeeklyRecapCard } from '../../../src/components/common/WeeklyRecapCard';
 import { useUnreadStore } from '../../../src/stores/unread.store';
+import { useFeature } from '../../../src/stores/features.store';
+import { postService } from '../../../src/services/post.service';
+import { pointsService } from '../../../src/services/points.service';
 import { Ionicons } from '@expo/vector-icons';
 
 function getGreeting(): string {
@@ -40,6 +43,15 @@ export default function HomeScreen() {
   const [selectedSportId, setSelectedSportId] = useState<string | null>(null);
   const [recapDismissed, setRecapDismissed] = useState(false);
 
+  const eventsEnabled = useFeature('events');
+  const partnersEnabled = useFeature('partners');
+  const clubsEnabled = useFeature('clubs');
+  const feedEnabled = useFeature('feed');
+  const leaderboardEnabled = useFeature('leaderboard');
+  const weeklyRecapEnabled = useFeature('weeklyRecap');
+  const motivationEnabled = useFeature('motivation');
+  const notificationsEnabled = useFeature('notifications');
+
   const { data: sports = [] } = useQuery({
     queryKey: ['sports'],
     queryFn: () => sportService.getSports(),
@@ -48,6 +60,7 @@ export default function HomeScreen() {
   const { data: motivation, refetch: refetchMotivation } = useQuery({
     queryKey: ['motivation', 'today'],
     queryFn: () => motivationService.getTodayMotivation(),
+    enabled: motivationEnabled,
   });
 
   const toggleLikeMotivationMutation = useMutation({
@@ -63,7 +76,7 @@ export default function HomeScreen() {
   const { data: nearbyEvents = [], isLoading: nearbyLoading, refetch: refetchEvents } = useQuery({
     queryKey: ['events', 'nearby', latitude, longitude],
     queryFn: () => eventService.getNearbyEvents(latitude || 0, longitude || 0, 30),
-    enabled: !!latitude && !!longitude,
+    enabled: eventsEnabled && !!latitude && !!longitude,
   });
 
   const { data: allRunners = [], refetch: refetchUsers } = useQuery({
@@ -71,23 +84,39 @@ export default function HomeScreen() {
     queryFn: () => userSearchService.getOnlineUsers(),
   });
 
-  const totalUnread = useUnreadStore((s) => s.totalUnread);
   const { data: suggestedPartners = [] } = useQuery({
     queryKey: ['partners', 'suggestions'],
     queryFn: () => partnerService.getSuggestions(),
     staleTime: 60_000,
+    enabled: partnersEnabled,
   });
 
   const { data: weeklyRecap } = useQuery({
     queryKey: ['weekly-recap'],
     queryFn: () => analyticsService.getWeeklyRecap(),
     staleTime: 5 * 60_000,
+    enabled: weeklyRecapEnabled,
+  });
+
+  const { data: feedPreview } = useQuery({
+    queryKey: ['feed', 'home-preview'],
+    queryFn: () => postService.getFeed(1, 2),
+    staleTime: 60_000,
+    enabled: feedEnabled,
+  });
+
+  const { data: leaderboardPreview } = useQuery({
+    queryKey: ['leaderboard', 'home-rank'],
+    queryFn: () => pointsService.getLeaderboard({ period: 'week', scope: 'global', limit: 1 }),
+    staleTime: 60_000,
+    enabled: leaderboardEnabled,
   });
 
   const { data: notifications = [] } = useQuery({
     queryKey: ['notifications'],
     queryFn: () => notificationService.getNotifications(),
     refetchInterval: 15000,
+    enabled: notificationsEnabled,
   });
 
   const unreadNotifCount = notifications.filter((n) => !n.read).length;
@@ -134,26 +163,21 @@ export default function HomeScreen() {
               <Text style={styles.name}>{user?.name?.split(' ')[0] || 'Runner'}</Text>
             </View>
             <View style={{ flexDirection: 'row', gap: 10 }}>
-              <TouchableOpacity
-                style={styles.notifBtn}
-                onPress={() => router.push('/(app)/chat' as any)}
-              >
-                <Ionicons name="chatbubbles-outline" size={22} color={theme.colors.text} />
-                <UnreadBadge count={totalUnread} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.notifBtn}
-                onPress={() => router.push('/(app)/notifications')}
-              >
-                <Ionicons name="notifications-outline" size={22} color={theme.colors.text} />
-                {unreadNotifCount > 0 && (
-                  <View style={styles.notifBadge}>
-                    <Text style={styles.notifBadgeText}>
-                      {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
-                    </Text>
-                  </View>
-                )}
-              </TouchableOpacity>
+              {notificationsEnabled && (
+                <TouchableOpacity
+                  style={styles.notifBtn}
+                  onPress={() => router.push('/(app)/notifications')}
+                >
+                  <Ionicons name="notifications-outline" size={22} color={theme.colors.text} />
+                  {unreadNotifCount > 0 && (
+                    <View style={styles.notifBadge}>
+                      <Text style={styles.notifBadgeText}>
+                        {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
+                      </Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              )}
             </View>
           </View>
 
@@ -184,26 +208,30 @@ export default function HomeScreen() {
               </View>
               <Text style={styles.quickBtnText}>Explore</Text>
             </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.quickBtn}
-              onPress={() => router.push('/(app)/partners' as any)}
-              activeOpacity={0.85}
-            >
-              <View style={[styles.quickActionIcon, styles.quickActionIconTertiary]}>
-                <Ionicons name="people-outline" size={18} color={theme.colors.tertiary} />
-              </View>
-              <Text style={styles.quickBtnText}>Partners</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.quickBtn}
-              onPress={() => router.push('/(app)/club' as any)}
-              activeOpacity={0.85}
-            >
-              <View style={[styles.quickActionIcon, styles.quickActionIconSecondary]}>
-                <Ionicons name="shield-half-outline" size={18} color={theme.colors.secondary} />
-              </View>
-              <Text style={styles.quickBtnText}>Clubs</Text>
-            </TouchableOpacity>
+            {partnersEnabled && (
+              <TouchableOpacity
+                style={styles.quickBtn}
+                onPress={() => router.push('/(app)/partners' as any)}
+                activeOpacity={0.85}
+              >
+                <View style={[styles.quickActionIcon, styles.quickActionIconTertiary]}>
+                  <Ionicons name="people-outline" size={18} color={theme.colors.tertiary} />
+                </View>
+                <Text style={styles.quickBtnText}>Partners</Text>
+              </TouchableOpacity>
+            )}
+            {clubsEnabled && (
+              <TouchableOpacity
+                style={styles.quickBtn}
+                onPress={() => router.push('/(app)/club' as any)}
+                activeOpacity={0.85}
+              >
+                <View style={[styles.quickActionIcon, styles.quickActionIconSecondary]}>
+                  <Ionicons name="shield-half-outline" size={18} color={theme.colors.secondary} />
+                </View>
+                <Text style={styles.quickBtnText}>Clubs</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
 
@@ -214,8 +242,35 @@ export default function HomeScreen() {
           onSelect={(sportId) => setSelectedSportId(sportId)}
         />
 
+        {/* ── Your Rank Card (gated on leaderboard) ── */}
+        {leaderboardEnabled && (
+          <View style={styles.section}>
+            <TouchableOpacity
+              style={styles.motivationCard}
+              onPress={() => router.push('/(app)/(tabs)/leaderboard' as any)}
+              activeOpacity={0.85}
+            >
+              <View style={styles.motivationAccent} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <Ionicons name="trophy-outline" size={20} color={theme.colors.tertiary} />
+                  <View>
+                    <Text style={styles.sectionTitle}>YOUR RANK</Text>
+                    <Text style={{ color: theme.colors.text, fontSize: 15, fontWeight: '700', marginTop: 2 }}>
+                      {leaderboardPreview?.myRank?.rank
+                        ? `#${leaderboardPreview.myRank.rank} · ${leaderboardPreview.myRank.points ?? 0} pts`
+                        : 'See where you stand this week'}
+                    </Text>
+                  </View>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={theme.colors.primary} />
+              </View>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* ── Weekly Recap Retention Card ── */}
-        {weeklyRecap && !recapDismissed && (weeklyRecap.activitiesCount > 0 || weeklyRecap.pointsEarned > 0) && (
+        {weeklyRecapEnabled && weeklyRecap && !recapDismissed && (weeklyRecap.activitiesCount > 0 || weeklyRecap.pointsEarned > 0) && (
           <View style={styles.section}>
             <WeeklyRecapCard
               recap={weeklyRecap}
@@ -225,13 +280,13 @@ export default function HomeScreen() {
           </View>
         )}
 
-        {/* ── All Runners ── */}
+        {/* ── Community ── */}
         {allRunners.length > 0 && (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
               <View style={styles.sectionTitleRow}>
                 <Ionicons name="people-outline" size={14} color={theme.colors.secondary} />
-                <Text style={styles.sectionTitle}>RUNNERS</Text>
+                <Text style={styles.sectionTitle}>COMMUNITY</Text>
               </View>
               <Text style={styles.sectionCount}>{allRunners.length} members</Text>
             </View>
@@ -260,46 +315,84 @@ export default function HomeScreen() {
           </View>
         )}
 
-        {/* ── Runs Near You ── */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <View style={styles.sectionTitleRow}>
-              <Ionicons name="location-outline" size={14} color={theme.colors.textMuted} />
-              <Text style={styles.sectionTitle}>RUNS NEAR YOU</Text>
-            </View>
-            <TouchableOpacity onPress={() => router.push('/')} style={styles.seeAllBtn}>
-              <Text style={styles.seeAll}>See all</Text>
-              <Ionicons name="chevron-forward" size={14} color={theme.colors.primary} />
-            </TouchableOpacity>
-          </View>
-
-          {nearbyLoading ? (
-            <ActivityIndicator color={theme.colors.primary} style={{ marginVertical: 20 }} />
-          ) : upcomingEvents.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Ionicons name="map-outline" size={32} color={theme.colors.textMuted} />
-              <Text style={styles.emptyText}>No upcoming runs nearby.</Text>
-              <TouchableOpacity
-                style={styles.emptyAction}
-                onPress={() => router.push('/(app)/event/create')}
-              >
-                <Text style={styles.emptyActionText}>Create one 🔥</Text>
+        {/* ── Activities Near You ── */}
+        {eventsEnabled && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <View style={styles.sectionTitleRow}>
+                <Ionicons name="location-outline" size={14} color={theme.colors.textMuted} />
+                <Text style={styles.sectionTitle}>ACTIVITIES NEAR YOU</Text>
+              </View>
+              <TouchableOpacity onPress={() => router.push('/')} style={styles.seeAllBtn}>
+                <Text style={styles.seeAll}>See all</Text>
+                <Ionicons name="chevron-forward" size={14} color={theme.colors.primary} />
               </TouchableOpacity>
             </View>
-          ) : (
-            upcomingEvents.map((event) => (
-              <EventCard key={event.id} event={event} />
-            ))
-          )}
-        </View>
 
-        {/* ── Popular Runs ── */}
-        {popularEvents.length > 0 && (
+            {nearbyLoading ? (
+              <ActivityIndicator color={theme.colors.primary} style={{ marginVertical: 20 }} />
+            ) : upcomingEvents.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Ionicons name="map-outline" size={32} color={theme.colors.textMuted} />
+                <Text style={styles.emptyText}>No upcoming activities nearby.</Text>
+                <TouchableOpacity
+                  style={styles.emptyAction}
+                  onPress={() => router.push('/(app)/event/create')}
+                >
+                  <Text style={styles.emptyActionText}>Create one 🔥</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              upcomingEvents.map((event) => (
+                <EventCard key={event.id} event={event} />
+              ))
+            )}
+          </View>
+        )}
+
+        {/* ── Feed Preview (gated on feed) ── */}
+        {feedEnabled && (feedPreview?.posts?.length ?? 0) > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <View style={styles.sectionTitleRow}>
+                <Ionicons name="newspaper-outline" size={14} color={theme.colors.secondary} />
+                <Text style={styles.sectionTitle}>LATEST FEED</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => router.push('/(app)/(tabs)/feed' as any)}
+                style={styles.seeAllBtn}
+              >
+                <Text style={styles.seeAll}>See all</Text>
+                <Ionicons name="chevron-forward" size={14} color={theme.colors.primary} />
+              </TouchableOpacity>
+            </View>
+            {feedPreview!.posts.slice(0, 2).map((post: any) => (
+              <TouchableOpacity
+                key={post.id}
+                style={[styles.motivationCard, { marginBottom: 10 }]}
+                onPress={() => router.push('/(app)/(tabs)/feed' as any)}
+                activeOpacity={0.85}
+              >
+                <Text style={{ color: theme.colors.text, fontWeight: '700', fontSize: 13 }}>
+                  {post.author?.name || 'Athlete'}
+                </Text>
+                {post.content ? (
+                  <Text style={{ color: theme.colors.textMuted, fontSize: 13, marginTop: 4 }} numberOfLines={2}>
+                    {post.content}
+                  </Text>
+                ) : null}
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+
+        {/* ── Popular Activities ── */}
+        {eventsEnabled && popularEvents.length > 0 && (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
               <View style={styles.sectionTitleRow}>
                 <Ionicons name="flame-outline" size={14} color={theme.colors.primary} />
-                <Text style={styles.sectionTitle}>POPULAR RUNS</Text>
+                <Text style={styles.sectionTitle}>POPULAR ACTIVITIES</Text>
               </View>
             </View>
             {popularEvents.map((event) => (
@@ -308,8 +401,8 @@ export default function HomeScreen() {
           </View>
         )}
 
-        {/* ── Running Motivation ── */}
-        {motivation && (
+        {/* ── Daily Motivation ── */}
+        {motivationEnabled && motivation && (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
               <View style={styles.sectionTitleRow}>
@@ -342,7 +435,7 @@ export default function HomeScreen() {
         )}
 
         {/* ── Suggested Partners ── */}
-        {suggestedPartners.length > 0 && (
+        {partnersEnabled && suggestedPartners.length > 0 && (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
               <View style={styles.sectionTitleRow}>

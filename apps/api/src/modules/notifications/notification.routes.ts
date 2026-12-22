@@ -1,8 +1,11 @@
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma/client';
 import { notificationSettingsSchema, registerPushTokenSchema } from '@sportup/shared';
+import { requireFeature } from '../../lib/featureFlags';
 
 export async function notificationRoutes(app: FastifyInstance) {
+  app.addHook('preHandler', requireFeature('notifications'));
+
   // ─── List Notifications ────────────────────────────────
 
   app.get('/', { preHandler: [app.authenticate] }, async (request, reply) => {

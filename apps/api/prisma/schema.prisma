@@ -1432,4 +1432,20 @@ model CustomRoute {
   @@map("custom_routes")
 }
 
+// ─── FEATURE FLAGS ───────────────────────────────────────
+
+model FeatureFlag {
+  key            String   @id
+  enabled        Boolean  @default(true)
+  rolloutPercent Int      @default(100)
+  allowUserIds   String[] @default([])
+  denyUserIds    String[] @default([])
+  updatedBy      String?
+  note           String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("feature_flags")
+}
+
 

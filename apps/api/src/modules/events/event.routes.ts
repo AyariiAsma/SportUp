@@ -17,6 +17,7 @@ import {
   buildPublicClubVisibilityCondition,
   canViewPrivateClubContent,
 } from '../../lib/clubHelpers';
+import { requireFeature } from '../../lib/featureFlags';
 
 // Helper: compute event status from current time
 function computeEventStatus(startAt: Date, endAt: Date | null, durationMin: number | null): string {
@@ -81,6 +82,8 @@ function formatEvent(event: any, currentUserId?: string | null) {
 }
 
 export async function eventRoutes(app: FastifyInstance) {
+  app.addHook('preHandler', requireFeature('events'));
+
   // ─── List / Search Events ──────────────────────────────
 
   app.get('/', async (request, reply) => {

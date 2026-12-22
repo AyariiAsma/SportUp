@@ -21,8 +21,11 @@ import {
   canViewActivity,
   buildActivityPostVisibilityCondition,
 } from '../../lib/privacyHelpers';
+import { requireFeature } from '../../lib/featureFlags';
 
 export async function postRoutes(app: FastifyInstance) {
+  app.addHook('preHandler', requireFeature('feed'));
+
   // ─── Feed ──────────────────────────────────────────────
 
   app.get('/', async (request, reply) => {

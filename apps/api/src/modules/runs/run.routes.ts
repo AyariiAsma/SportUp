@@ -6,6 +6,7 @@ import { evaluateMilestoneBadges } from '../../lib/retentionHelpers';
 import { canDispatchPushToUser, sendExpoPushBatch } from '../../lib/push';
 import { parseActivityUploadPayload } from '../../lib/zipImport';
 import { getUserEntitlement } from '../../lib/entitlements';
+import { isFeatureEnabledForUser, requireFeature } from '../../lib/featureFlags';
 import {
   canViewActivity,
   applyActivityRoutePrivacy,
@@ -291,17 +292,20 @@ export async function runRoutes(app: FastifyInstance) {
 
     // ─── Update User Challenge Progress ──────────────────────
     try {
-      const activeChallenges = await prisma.userChallenge.findMany({
-        where: {
-          userId,
-          isCompleted: false,
-          challenge: {
-            startDate: { lte: new Date() },
-            endDate: { gte: new Date() },
-          },
-        },
-        include: { challenge: true },
-      });
+      const challengesEnabled = await isFeatureEnabledForUser('challenges', userId);
+      const activeChallenges = challengesEnabled
+        ? await prisma.userChallenge.findMany({
+            where: {
+              userId,
+              isCompleted: false,
+              challenge: {
+                startDate: { lte: new Date() },
+                endDate: { gte: new Date() },
+              },
+            },
+            include: { challenge: true },
+          })
+        : [];
 
       for (const uc of activeChallenges) {
         let addedVal = 0;
@@ -392,7 +396,9 @@ export async function runRoutes(app: FastifyInstance) {
     // ─── Calculate & Record Per-Sport Points ──────────────────
     let pointsResult: Awaited<ReturnType<typeof pointsService.recordActivityPoints>> | null = null;
     try {
-      pointsResult = await pointsService.recordActivityPoints(runSession.id, undefined, { notify: true });
+      if (await isFeatureEnabledForUser('points', userId)) {
+        pointsResult = await pointsService.recordActivityPoints(runSession.id, undefined, { notify: true });
+      }
     } catch (err) {
       app.log.warn({ err }, 'Points calculation error');
     }
@@ -744,7 +750,9 @@ export async function runRoutes(app: FastifyInstance) {
 
     let pointsResult: Awaited<ReturnType<typeof pointsService.recordActivityPoints>> | null = null;
     try {
-      pointsResult = await pointsService.recordActivityPoints(activity.id, undefined, { notify: true });
+      if (await isFeatureEnabledForUser('points', userId)) {
+        pointsResult = await pointsService.recordActivityPoints(activity.id, undefined, { notify: true });
+      }
     } catch (err) {
       app.log.warn({ err }, 'Imported activity points calculation error');
     }
@@ -763,7 +771,7 @@ export async function runRoutes(app: FastifyInstance) {
   }
 
   // ─── 5. Import GPX File as Activity ──────────────────────
-  app.post('/import-gpx', async (request, reply) => {
+  app.post('/import-gpx', { preHandler: [requireFeature('stravaImport')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const body = importGpxSchema.parse(request.body);
 
@@ -791,7 +799,7 @@ export async function runRoutes(app: FastifyInstance) {
   });
 
   // ─── 5b. Import GPX / TCX / FIT / Strava Export ZIP ─────
-  app.post('/import-file', { bodyLimit: 10 * 1024 * 1024 }, async (request, reply) => {
+  app.post('/import-file', { bodyLimit: 10 * 1024 * 1024, preHandler: [requireFeature('stravaImport')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const body = importActivityFileSchema.parse(request.body);
 

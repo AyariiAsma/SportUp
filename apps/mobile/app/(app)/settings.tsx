@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { ActivityVisibility } from '@sportup/shared';
+import { FeatureGate } from '../../src/components/common/FeatureGate';
 import { theme } from '../../src/theme';
 import { useAuthStore } from '../../src/stores/auth.store';
 import { authService } from '../../src/services/auth.service';
@@ -578,42 +579,46 @@ export default function SettingsScreen() {
         ) : null}
 
         {/* SportUp Pro (Optional Premium) */}
-        <View style={styles.section}>
-          <Text style={styles.sectionHeader}>SportUp Pro (Optional)</Text>
-          <View style={styles.card}>
-            <TouchableOpacity
-              style={styles.row}
-              onPress={() => router.push('/(app)/premium' as any)}
-            >
-              <View style={styles.rowLeft}>
-                <Ionicons name="sparkles-outline" size={18} color="#FBBF24" />
-                <View>
-                  <Text style={styles.rowLabel}>Manage Subscription & Pro Extras</Text>
-                  <Text style={styles.connectedSub}>
-                    Advanced load, heatmap, route builder · Core basics always free
-                  </Text>
+        <FeatureGate feature="premium">
+          <View style={styles.section}>
+            <Text style={styles.sectionHeader}>SportUp Pro (Optional)</Text>
+            <View style={styles.card}>
+              <TouchableOpacity
+                style={styles.row}
+                onPress={() => router.push('/(app)/premium' as any)}
+              >
+                <View style={styles.rowLeft}>
+                  <Ionicons name="sparkles-outline" size={18} color="#FBBF24" />
+                  <View>
+                    <Text style={styles.rowLabel}>Manage Subscription & Pro Extras</Text>
+                    <Text style={styles.connectedSub}>
+                      Advanced load, heatmap, route builder · Core basics always free
+                    </Text>
+                  </View>
                 </View>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
-            </TouchableOpacity>
+                <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
+        </FeatureGate>
 
         {/* Support & Legal */}
         <View style={styles.section}>
           <Text style={styles.sectionHeader}>Support & Legal</Text>
           <View style={styles.card}>
-            <TouchableOpacity
-              style={styles.row}
-              onPress={() => router.push('/(app)/settings/feedback' as any)}
-            >
-              <View style={styles.rowLeft}>
-                <Ionicons name="bug-outline" size={18} color={theme.colors.primary} />
-                <Text style={styles.rowLabel}>Send Feedback / Report a Bug</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
-            </TouchableOpacity>
-            <View style={styles.divider} />
+            <FeatureGate feature="feedbackInbox">
+              <TouchableOpacity
+                style={styles.row}
+                onPress={() => router.push('/(app)/settings/feedback' as any)}
+              >
+                <View style={styles.rowLeft}>
+                  <Ionicons name="bug-outline" size={18} color={theme.colors.primary} />
+                  <Text style={styles.rowLabel}>Send Feedback / Report a Bug</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
+              </TouchableOpacity>
+              <View style={styles.divider} />
+            </FeatureGate>
             <TouchableOpacity
               style={styles.row}
               onPress={() => router.push('/(app)/settings/legal?tab=privacy' as any)}

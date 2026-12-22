@@ -248,5 +248,6 @@ export * from './leaderboard.schema';
 export * from './beacon.schema';
 export * from './growth.schema';
 export * from './billing.schema';
+export * from './feature.schema';
 
 export { RunningLevel };

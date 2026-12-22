@@ -72,6 +72,12 @@ export default function AdminDashboardScreen() {
       badge: stats?.pendingReportsCount || 0,
     },
     {
+      title: 'Feature Flags',
+      subtitle: 'Toggle secondary features, rollout %, presets & audit history',
+      icon: 'options-outline' as const,
+      route: '/(app)/admin/features',
+    },
+    {
       title: 'Audit Log',
       subtitle: 'Immutable log of every admin mutation',
       icon: 'document-text-outline' as const,

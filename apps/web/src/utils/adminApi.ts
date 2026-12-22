@@ -345,4 +345,29 @@ export const adminApi = {
   async updateFeedback(id: string, body: { status: string; adminNotes?: string }) {
     return request(`/admin/feedback/${id}`, { method: 'PATCH', body });
   },
+
+  async listFeatures() {
+    return request('/admin/features');
+  },
+
+  async updateFeature(
+    key: string,
+    body: {
+      enabled?: boolean;
+      rolloutPercent?: number;
+      allowUserIds?: string[];
+      denyUserIds?: string[];
+      note?: string | null;
+    }
+  ) {
+    return request(`/admin/features/${key}`, { method: 'PATCH', body });
+  },
+
+  async applyFeaturePreset(preset: 'MINIMAL' | 'STANDARD' | 'FULL', note?: string) {
+    return request('/admin/features/preset', { method: 'POST', body: { preset, note } });
+  },
+
+  async resetFeatures() {
+    return request('/admin/features/reset', { method: 'POST' });
+  },
 };

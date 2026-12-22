@@ -13,6 +13,7 @@ import {
   updateGroupMembersSchema,
 } from '@sportup/shared';
 import { sendExpoPushBatch } from '../../lib/push';
+import { requireFeature } from '../../lib/featureFlags';
 
 // In-memory active WebSocket connections keyed by userId
 const userSockets = new Map<string, Set<any>>();
@@ -122,6 +123,8 @@ const MEMBER_USER_SELECT = {
 } as const;
 
 export async function chatRoutes(app: FastifyInstance) {
+  app.addHook('preHandler', requireFeature('chat'));
+
   // ─── WebSocket Gateway (/api/v1/chat/ws?token=...) ─────
   app.get('/ws', { websocket: true }, async (connection: any, request) => {
     const socket = connection.socket ?? connection;

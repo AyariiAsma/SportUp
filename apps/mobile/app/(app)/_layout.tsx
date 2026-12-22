@@ -8,14 +8,62 @@ import { useLocationStore } from '../../src/stores/location.store';
 import { useOnboardingStore } from '../../src/stores/onboarding.store';
 import { useOfflineSyncStore } from '../../src/stores/offlineSync.store';
 import { useUnreadStore } from '../../src/stores/unread.store';
+import { useFeaturesStore } from '../../src/stores/features.store';
 import { AppErrorBoundary } from '../../src/components/common/AppErrorBoundary';
 import { ServerWakeBanner } from '../../src/components/common/ServerWakeBanner';
 import { initMobileSentry } from '../../src/services/telemetry';
 import { theme } from '../../src/theme';
-import { ActivityIndicator, View, StyleSheet, AppState } from 'react-native';
+import { ActivityIndicator, View, StyleSheet, AppState, Alert } from 'react-native';
 import { api } from '../../src/services/api';
+import type { FeatureKey } from '@sportup/shared';
 
 const PRESENCE_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+
+function resolveRouteFeature(segments: string[]): FeatureKey | null {
+  const seg1 = segments[1];
+  const seg2 = segments[2];
+  if (!seg1) return null;
+  if (seg1 === '(tabs)') {
+    if (seg2 === 'feed') return 'feed';
+    if (seg2 === 'leaderboard') return 'leaderboard';
+    if (seg2 === 'analytics') return 'analytics';
+    if (seg2 === 'messages') return 'chat';
+    if (seg2 === 'events') return 'events';
+    return null;
+  }
+  switch (seg1) {
+    case 'club':
+      return 'clubs';
+    case 'challenges':
+      return 'challenges';
+    case 'chat':
+      return 'chat';
+    case 'partners':
+      return 'partners';
+    case 'points':
+      return 'points';
+    case 'premium':
+      return 'premium';
+    case 'routes':
+      return 'routeBuilder';
+    case 'invite':
+      return 'inviteLinks';
+    case 'notifications':
+      return 'notifications';
+    case 'post':
+      return 'feed';
+    case 'event':
+      return 'events';
+    case 'profile':
+      if (seg2 === 'goals' || seg2 === 'personal-records') return 'goals';
+      return null;
+    case 'settings':
+      if (seg2 === 'feedback') return 'feedbackInbox';
+      return null;
+    default:
+      return null;
+  }
+}
 
 export default function AppLayout() {
   const { user, isAuthenticated, isLoading: authLoading } = useAuthStore();
@@ -23,14 +71,21 @@ export default function AppLayout() {
   const { hasCompletedOnboarding, loadOnboardingState } = useOnboardingStore();
   const { refreshPendingCount, flushOfflineQueue } = useOfflineSyncStore();
   const refreshUnread = useUnreadStore((s) => s.refreshUnread);
+  const loadCachedFlags = useFeaturesStore((s) => s.loadCachedFlags);
+  const refreshFlags = useFeaturesStore((s) => s.refreshFlags);
+  const isFeatureEnabled = useFeaturesStore((s) => s.isEnabled);
+  const flagsState = useFeaturesStore((s) => s.flags);
+  const previewOverrides = useFeaturesStore((s) => s.previewOverrides);
   const router = useRouter();
   const segments = useSegments();
 
-  // Initialize Sentry (if DSN configured) & load persisted onboarding state on mount
+  // Initialize Sentry (if DSN configured) & load persisted onboarding + cached flags (non-blocking)
   useEffect(() => {
     initMobileSentry();
     loadOnboardingState();
     refreshPendingCount();
+    loadCachedFlags();
+    refreshFlags();
   }, []);
 
   // Deep-link push notification taps directly to chat, event, or beacon screen
@@ -62,6 +117,7 @@ export default function AppLayout() {
       if (state === 'active') {
         flushOfflineQueue();
         refreshUnread();
+        refreshFlags();
       }
     });
 
@@ -69,6 +125,7 @@ export default function AppLayout() {
       if (netState.isConnected && netState.isInternetReachable !== false) {
         flushOfflineQueue();
         refreshUnread();
+        refreshFlags();
       }
     });
 
@@ -120,6 +177,16 @@ export default function AppLayout() {
       }
     }
   }, [isAuthenticated, authLoading, hasCompletedOnboarding, hasLocation, user, segments]);
+
+  // Route guard: redirect deep links / stale push taps targeting disabled features back to Home
+  useEffect(() => {
+    if (authLoading || !isAuthenticated) return;
+    const requiredFeature = resolveRouteFeature(segments as string[]);
+    if (requiredFeature && !isFeatureEnabled(requiredFeature)) {
+      Alert.alert('Feature Unavailable', 'This feature is not available right now.');
+      router.replace('/(app)/(tabs)/home' as any);
+    }
+  }, [authLoading, isAuthenticated, segments, flagsState, previewOverrides, isFeatureEnabled, router]);
 
   if (authLoading || !isAuthenticated) {
     return (

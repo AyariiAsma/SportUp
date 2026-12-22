@@ -16,6 +16,7 @@ import {
 import { computeActivityStreaks, computeWeeklyRecap } from '../../lib/retentionHelpers';
 import { canDispatchPushToUser, sendExpoPushBatch } from '../../lib/push';
 import { getUserEntitlement, requirePremiumFeature } from '../../lib/entitlements';
+import { requireFeature } from '../../lib/featureFlags';
 
 function formatPRValue(type: PRType, val: number): string {
   switch (type) {
@@ -51,7 +52,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
   });
 
   // ─── 1. Athlete Performance Dashboard ────────────────────
-  app.get('/dashboard', async (request, reply) => {
+  app.get('/dashboard', { preHandler: [requireFeature('analytics')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const query = analyticsDashboardQuerySchema.parse(request.query);
     const { period, sportType } = query;
@@ -185,7 +186,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
   });
 
   // ─── 1b. Optional Premium Analytics (ACWR Training Load & Full Heatmap) ──
-  app.get('/premium-insights', async (request, reply) => {
+  app.get('/premium-insights', { preHandler: [requireFeature('premium')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     if (!(await requirePremiumFeature(prisma, userId, 'advanced_analytics', reply))) {
       return;
@@ -230,10 +231,10 @@ export async function analyticsRoutes(app: FastifyInstance) {
       acwrRatio === 0
         ? 'IDLE'
         : acwrRatio < 0.8
-        ? 'DETRAINING'
-        : acwrRatio <= 1.3
-        ? 'SWEET_SPOT'
-        : 'HIGH_STRAIN';
+          ? 'DETRAINING'
+          : acwrRatio <= 1.3
+            ? 'SWEET_SPOT'
+            : 'HIGH_STRAIN';
 
     const heatmapPoints: Array<{ lat: number; lng: number }> = [];
     for (const act of allActivities) {
@@ -264,7 +265,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
   });
 
   // ─── 2. Personal Records ─────────────────────────────────
-  app.get('/personal-records', async (request, reply) => {
+  app.get('/personal-records', { preHandler: [requireFeature('goals')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
 
     const prs = await prisma.personalRecord.findMany({
@@ -295,7 +296,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
   });
 
   // ─── 3. Athlete Goals Management & Streaks ─────────────────
-  app.get('/goals', async (request, reply) => {
+  app.get('/goals', { preHandler: [requireFeature('goals')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const query = goalQuerySchema.parse(request.query);
 
@@ -345,7 +346,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     return reply.status(200).send({ success: true, data: updatedGoals, streaks });
   });
 
-  app.post('/goals', async (request, reply) => {
+  app.post('/goals', { preHandler: [requireFeature('goals')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const body = createGoalSchema.parse(request.body);
 
@@ -364,7 +365,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     return reply.status(201).send({ success: true, data: goal });
   });
 
-  app.delete<{ Params: { id: string } }>('/goals/:id', async (request, reply) => {
+  app.delete<{ Params: { id: string } }>('/goals/:id', { preHandler: [requireFeature('goals')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const { id } = request.params;
 
@@ -380,21 +381,21 @@ export async function analyticsRoutes(app: FastifyInstance) {
   });
 
   // ─── 3b. Activity Streaks & Weekly Recap ─────────────────
-  app.get('/streaks', async (request, reply) => {
+  app.get('/streaks', { preHandler: [requireFeature('goals')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const query = goalQuerySchema.parse(request.query);
     const streaks = await computeActivityStreaks(prisma, userId, query.sportType);
     return reply.status(200).send({ success: true, data: streaks });
   });
 
-  app.get('/weekly-recap', async (request, reply) => {
+  app.get('/weekly-recap', { preHandler: [requireFeature('weeklyRecap')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const query = weeklyRecapQuerySchema.parse(request.query);
     const recap = await computeWeeklyRecap(prisma, userId, query.sportType);
     return reply.status(200).send({ success: true, data: recap });
   });
 
-  app.post('/weekly-recap/dispatch', async (request, reply) => {
+  app.post('/weekly-recap/dispatch', { preHandler: [requireFeature('weeklyRecap')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const recap = await computeWeeklyRecap(prisma, userId);
 

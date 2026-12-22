@@ -34,6 +34,7 @@ import {
   notifyClubManagers,
 } from '../../lib/clubHelpers';
 import { resolveSportByIdOrName, sportSlugFromActivityType } from '../../lib/sportResolver';
+import { isFeatureEnabledForUser, requireFeature } from '../../lib/featureFlags';
 
 async function getCallerIdentity(request: any): Promise<{ id: string; role: UserRole }> {
   await request.jwtVerify();
@@ -221,10 +222,12 @@ async function listMyClubsHandler(request: any, reply: any) {
 }
 
 export const meClubsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
+  fastify.addHook('preHandler', requireFeature('clubs'));
   fastify.get('/clubs', listMyClubsHandler);
 };
 
 export const clubRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
+  fastify.addHook('preHandler', requireFeature('clubs'));
   // GET /clubs & GET /clubs/explore - search & filter with cursor pagination
   fastify.get('/', listClubsHandler);
   fastify.get('/explore', listClubsHandler);
@@ -626,9 +629,9 @@ export const clubRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
     const privacyUpdate =
       body.privacy !== undefined || body.isPrivate !== undefined
         ? normalizeClubPrivacy({
-            privacy: body.privacy ?? club.privacy,
-            isPrivate: body.isPrivate,
-          })
+          privacy: body.privacy ?? club.privacy,
+          isPrivate: body.isPrivate,
+        })
         : {};
 
     const updated = await prisma.club.update({
@@ -1386,6 +1389,10 @@ export const clubRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
       });
     }
 
+    if (!(await isFeatureEnabledForUser('leaderboard', caller.id))) {
+      return reply.send({ success: true, data: [], leaderboardDisabled: true });
+    }
+
     const members = await prisma.clubMember.findMany({
       where: { clubId: club.id, status: ClubMemberStatus.ACTIVE },
       select: {
@@ -1405,27 +1412,27 @@ export const clubRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
     const [pointsRows, activities] = await Promise.all([
       memberIds.length
         ? prisma.pointsTransaction.groupBy({
-            by: ['userId'],
-            where: {
-              userId: { in: memberIds },
-              voidedAt: null,
-              ...(club.sportId ? { sportId: club.sportId } : {}),
-            },
-            _sum: { points: true },
-          })
+          by: ['userId'],
+          where: {
+            userId: { in: memberIds },
+            voidedAt: null,
+            ...(club.sportId ? { sportId: club.sportId } : {}),
+          },
+          _sum: { points: true },
+        })
         : Promise.resolve([]),
       memberIds.length
         ? prisma.runSession.findMany({
-            where: {
-              userId: { in: memberIds },
-              startTime: { gte: startOfWeek },
-            },
-            select: {
-              userId: true,
-              distanceKm: true,
-              durationSec: true,
-            },
-          })
+          where: {
+            userId: { in: memberIds },
+            startTime: { gte: startOfWeek },
+          },
+          select: {
+            userId: true,
+            distanceKm: true,
+            durationSec: true,
+          },
+        })
         : Promise.resolve([]),
     ]);
 

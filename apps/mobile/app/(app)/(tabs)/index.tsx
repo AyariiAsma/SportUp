@@ -9,10 +9,16 @@ import { sportService } from '../../../src/services/sport.service';
 import { EventCard } from '../../../src/components/events/EventCard';
 
 import { useAuthStore } from '../../../src/stores/auth.store';
-import { useState } from 'react';
+import { useFeature } from '../../../src/stores/features.store';
+import { useEffect, useMemo, useState } from 'react';
 import MapView, { Marker, Callout } from '../../../src/components/common/MapView';
 import { SportSwitcherChips } from '../../../src/components/common/SportSwitcherChips';
 import { Ionicons } from '@expo/vector-icons';
+import PartnersBrowseScreen from '../partners/index';
+import ClubsScreen from '../club/index';
+import FeedScreen from './feed';
+
+type ExploreSegment = 'events' | 'partners' | 'clubs' | 'feed';
 
 const SPORT_EMOJIS: Record<string, string> = {
   Running: '🏃',
@@ -35,6 +41,28 @@ export default function ExploreScreen() {
   const [selectedSportId, setSelectedSportId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
   const [isGlobal, setIsGlobal] = useState(false);
+
+  const eventsEnabled = useFeature('events');
+  const partnersEnabled = useFeature('partners');
+  const clubsEnabled = useFeature('clubs');
+  const feedEnabled = useFeature('feed');
+
+  const segments = useMemo(() => {
+    const list: Array<{ key: ExploreSegment; label: string }> = [];
+    if (eventsEnabled) list.push({ key: 'events', label: 'Events' });
+    if (partnersEnabled) list.push({ key: 'partners', label: 'Partners' });
+    if (clubsEnabled) list.push({ key: 'clubs', label: 'Clubs' });
+    if (feedEnabled) list.push({ key: 'feed', label: 'Feed' });
+    return list;
+  }, [eventsEnabled, partnersEnabled, clubsEnabled, feedEnabled]);
+
+  const [activeSegment, setActiveSegment] = useState<ExploreSegment>('events');
+
+  useEffect(() => {
+    if (segments.length > 0 && !segments.some((s) => s.key === activeSegment)) {
+      setActiveSegment(segments[0].key);
+    }
+  }, [segments, activeSegment]);
 
   const displayLocation = isGlobal ? 'Global' : (city || user?.region || user?.city || user?.locality || 'Near you');
 
@@ -70,8 +98,48 @@ export default function ExploreScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* ── Header ── */}
-      <View style={styles.header}>
+      {/* ── Segmented Control (Events | Partners | Clubs | Feed) ── */}
+      {segments.length > 1 && (
+        <View style={styles.exploreTabsWrap}>
+          {segments.map((seg) => {
+            const active = activeSegment === seg.key;
+            return (
+              <TouchableOpacity
+                key={seg.key}
+                style={[styles.exploreTabBtn, active && styles.exploreTabBtnActive]}
+                onPress={() => setActiveSegment(seg.key)}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.exploreTabText, active && styles.exploreTabTextActive]}>
+                  {seg.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
+
+      {segments.length === 0 ? (
+        <View style={styles.center}>
+          <Ionicons name="compass-outline" size={40} color={theme.colors.textMuted} />
+          <Text style={styles.emptyTitle}>Explore is currently unavailable.</Text>
+        </View>
+      ) : activeSegment === 'partners' ? (
+        <View style={{ flex: 1 }}>
+          <PartnersBrowseScreen />
+        </View>
+      ) : activeSegment === 'clubs' ? (
+        <View style={{ flex: 1 }}>
+          <ClubsScreen />
+        </View>
+      ) : activeSegment === 'feed' ? (
+        <View style={{ flex: 1 }}>
+          <FeedScreen />
+        </View>
+      ) : (
+        <>
+          {/* ── Header ── */}
+          <View style={styles.header}>
         <View>
           <Text style={styles.greeting}>Explore Activities</Text>
           <View style={styles.locationRow}>
@@ -218,6 +286,8 @@ export default function ExploreScreen() {
       >
         <Ionicons name="add" size={28} color="#fff" />
       </TouchableOpacity>
+        </>
+      )}
     </SafeAreaView>
   );
 }
@@ -226,6 +296,36 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: theme.colors.background,
+  },
+  exploreTabsWrap: {
+    flexDirection: 'row',
+    marginHorizontal: theme.spacing.lg,
+    marginTop: theme.spacing.sm,
+    marginBottom: theme.spacing.xs,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.border.radius.md,
+    padding: 4,
+    gap: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+  },
+  exploreTabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: theme.border.radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  exploreTabBtnActive: {
+    backgroundColor: theme.colors.primary,
+  },
+  exploreTabText: {
+    color: theme.colors.textMuted,
+    fontSize: 12,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  exploreTabTextActive: {
+    color: '#FFFFFF',
   },
   header: {
     flexDirection: 'row',

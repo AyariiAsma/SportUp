@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { requireFeature } from '../../lib/featureFlags';
 
 export interface MotivationQuote {
   id: string;
@@ -99,6 +100,8 @@ function getTodayQuote(): MotivationQuote {
 }
 
 export async function motivationRoutes(app: FastifyInstance) {
+  app.addHook('preHandler', requireFeature('motivation'));
+
   // GET /api/v1/motivation/today - Optional auth to check if current user liked it
   app.get('/today', async (request, reply) => {
     let currentUserId: string | null = null;

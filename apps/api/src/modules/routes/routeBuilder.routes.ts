@@ -7,8 +7,11 @@ import {
   LocationPoint,
 } from '@sportup/shared';
 import { getUserEntitlement, requirePremiumFeature } from '../../lib/entitlements';
+import { requireFeature } from '../../lib/featureFlags';
 
 export async function routeBuilderRoutes(app: FastifyInstance) {
+  app.addHook('preHandler', requireFeature('routeBuilder'));
+
   app.addHook('onRequest', async (request, reply) => {
     try {
       await request.jwtVerify();

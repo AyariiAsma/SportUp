@@ -6,8 +6,11 @@ import {
 } from '@sportup/shared';
 import { getUserBadgesAndProgress } from '../../lib/retentionHelpers';
 import { ensureStarterChallengesSeeded } from '../../lib/retentionSeed';
+import { requireFeature } from '../../lib/featureFlags';
 
 export const challengeRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
+  fastify.addHook('preHandler', requireFeature('challenges'));
+
   // GET /challenges - list challenges
   fastify.get('/', async (request, reply) => {
     await request.jwtVerify();

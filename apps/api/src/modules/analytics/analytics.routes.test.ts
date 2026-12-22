@@ -5,16 +5,19 @@ import { buildServer } from '../../server';
 import { prisma } from '../../prisma/client';
 import { SportActivityType, GoalPeriod, GoalTargetType } from '@sportup/shared';
 import crypto from 'node:crypto';
+import { enableTestFeatures } from '../../lib/testFeatureHelper';
 
 describe('Segments, PRs & Analytics API Routes', () => {
   let app: FastifyInstance;
   let authToken: string;
   let testUserId: string;
   let createdSegmentId: string;
+  let restoreFeatures: (() => Promise<void>) | null = null;
   const testEmail = `analyst_${Date.now()}@test.sportup.app`;
 
   before(async () => {
     process.env.NODE_ENV = 'test';
+    restoreFeatures = await enableTestFeatures(['analytics', 'goals']);
     app = await buildServer();
     await app.ready();
 
@@ -31,6 +34,7 @@ describe('Segments, PRs & Analytics API Routes', () => {
   });
 
   after(async () => {
+    await restoreFeatures?.();
     await prisma.segmentEffort.deleteMany({ where: { userId: testUserId } });
     await prisma.personalRecord.deleteMany({ where: { userId: testUserId } });
     await prisma.athleteGoal.deleteMany({ where: { userId: testUserId } });

@@ -8,8 +8,11 @@ import {
 } from '@sportup/shared';
 import crypto from 'crypto';
 import { pointsService } from '../points/points.service';
+import { requireFeature } from '../../lib/featureFlags';
 
 export const eventExtRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
+  fastify.addHook('preHandler', requireFeature('events'));
+
   // GET /events/:id/checkin-code - get or generate event QR checkin token (organizer only)
   fastify.get<{ Params: { id: string } }>('/:id/checkin-code', async (request, reply) => {
     await request.jwtVerify();
