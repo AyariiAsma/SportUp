@@ -10,7 +10,6 @@
     "@react-native-community/netinfo": "^12.0.1",
     "@react-native-google-signin/google-signin": "^17.0.0",
     "@react-native-picker/picker": "2.11.4",
-    "@sentry/react-native": "~7.11.0",
     "@shopify/flash-list": "^2.3.3",
     "@sportup/shared": "*",
     "@tanstack/react-query": "^5.0.0",
