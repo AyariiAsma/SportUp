@@ -50,6 +50,9 @@ jobs:
       - name: Build web admin panel
         run: npm run web:build
 
+      - name: Check README Feature Matrix is up to date
+        run: npm run docs:features -- --check
+
       - name: Run test suite
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/sportup?schema=public

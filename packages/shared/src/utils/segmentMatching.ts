@@ -105,7 +105,7 @@ export function detectPersonalRecords(
     newPRs.push({ type: PRType.FASTEST_PACE, value: activity.avgPaceSec });
   }
 
-  // 3. Best 1K Split
+  // 3. Best 1K (prefer fastest split, fallback to avg pace when splits missing)
   if (activity.splits && activity.splits.length > 0) {
     const fastestSplitSec = Math.min(...activity.splits.map((s) => s.timeSec));
     if (
@@ -114,26 +114,39 @@ export function detectPersonalRecords(
     ) {
       newPRs.push({ type: PRType.BEST_1K, value: fastestSplitSec });
     }
+  } else if (activity.distanceKm >= 1.0 && activity.durationSec > 0) {
+    const est1kSec = Math.round(activity.durationSec / activity.distanceKm);
+    if (est1kSec > 0 && (!existingPRs.BEST_1K || est1kSec < existingPRs.BEST_1K)) {
+      newPRs.push({ type: PRType.BEST_1K, value: est1kSec });
+    }
   }
 
-  // 4. Best 5K
-  if (activity.distanceKm >= 5.0 && activity.splits.length >= 5) {
+  // 4. Best 5K (prefer best 5-split window, fallback to proportional duration)
+  if (activity.distanceKm >= 5.0) {
     let best5kSec = Infinity;
-    for (let i = 0; i <= activity.splits.length - 5; i++) {
-      const window5k = activity.splits.slice(i, i + 5).reduce((acc, s) => acc + s.timeSec, 0);
-      if (window5k < best5kSec) best5kSec = window5k;
+    if (activity.splits && activity.splits.length >= 5) {
+      for (let i = 0; i <= activity.splits.length - 5; i++) {
+        const window5k = activity.splits.slice(i, i + 5).reduce((acc, s) => acc + s.timeSec, 0);
+        if (window5k > 0 && window5k < best5kSec) best5kSec = window5k;
+      }
+    } else if (activity.durationSec > 0) {
+      best5kSec = Math.round((activity.durationSec / activity.distanceKm) * 5.0);
     }
     if (best5kSec < Infinity && (!existingPRs.BEST_5K || best5kSec < existingPRs.BEST_5K)) {
       newPRs.push({ type: PRType.BEST_5K, value: best5kSec });
     }
   }
 
-  // 5. Best 10K
-  if (activity.distanceKm >= 10.0 && activity.splits.length >= 10) {
+  // 5. Best 10K (prefer best 10-split window, fallback to proportional duration)
+  if (activity.distanceKm >= 10.0) {
     let best10kSec = Infinity;
-    for (let i = 0; i <= activity.splits.length - 10; i++) {
-      const window10k = activity.splits.slice(i, i + 10).reduce((acc, s) => acc + s.timeSec, 0);
-      if (window10k < best10kSec) best10kSec = window10k;
+    if (activity.splits && activity.splits.length >= 10) {
+      for (let i = 0; i <= activity.splits.length - 10; i++) {
+        const window10k = activity.splits.slice(i, i + 10).reduce((acc, s) => acc + s.timeSec, 0);
+        if (window10k > 0 && window10k < best10kSec) best10kSec = window10k;
+      }
+    } else if (activity.durationSec > 0) {
+      best10kSec = Math.round((activity.durationSec / activity.distanceKm) * 10.0);
     }
     if (best10kSec < Infinity && (!existingPRs.BEST_10K || best10kSec < existingPRs.BEST_10K)) {
       newPRs.push({ type: PRType.BEST_10K, value: best10kSec });

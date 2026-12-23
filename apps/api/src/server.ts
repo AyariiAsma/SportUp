@@ -31,6 +31,7 @@ import { beaconRoutes } from './modules/privacy/beacon.routes';
 import { growthRoutes, legalRoutes } from './modules/growth/growth.routes';
 import { billingRoutes } from './modules/billing/billing.routes';
 import { routeBuilderRoutes } from './modules/routes/routeBuilder.routes';
+import { configRoutes } from './modules/config/config.routes';
 import { requireAdmin } from './lib/requireAdmin';
 import { autoMigrate } from './prisma/autoMigrate';
 import { getMailDiagnosticStatus } from './lib/mailer';
@@ -203,6 +204,7 @@ export async function buildServer() {
   await app.register(legalRoutes, { prefix: '/legal' });
   await app.register(billingRoutes, { prefix: '/api/v1/billing' });
   await app.register(routeBuilderRoutes, { prefix: '/api/v1/custom-routes' });
+  await app.register(configRoutes, { prefix: '/api/v1/config' });
   await app.register(adminRoutes, { prefix: '/api/v1/admin' });
 
   return app;

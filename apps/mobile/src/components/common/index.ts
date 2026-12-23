@@ -17,3 +17,4 @@ export * from './PRCelebrationModal';
 export * from './ActivityCharts';
 export * from './WeeklyRecapCard';
 export * from './ActivityShareCard';
+export * from './FeatureGate';

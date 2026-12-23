@@ -89,9 +89,11 @@ export default function CreateOrRequestClubScreen() {
     },
     onSuccess: (res: any) => {
       qc.invalidateQueries({ queryKey: ['clubs'] });
-      if (canCreateDirectly) {
+      qc.invalidateQueries({ queryKey: ['clubs', 'my-requests'] });
+      const requiresApproval = Boolean(res?.requiresApproval) || !canCreateDirectly;
+      if (!requiresApproval && res?.data?.id) {
         Alert.alert('Club Created', `"${name.trim()}" is now live.`, [
-          { text: 'View Club', onPress: () => router.replace(`/(app)/club/${res.data?.id || ''}` as any) },
+          { text: 'View Club', onPress: () => router.replace(`/(app)/club/${res.data.id}` as any) },
         ]);
       } else {
         setName('');
@@ -100,8 +102,9 @@ export default function CreateOrRequestClubScreen() {
         setRegion('');
         refetchMyRequests();
         Alert.alert(
-          'Request Submitted',
-          'Your club request was sent to app administrators for approval.'
+          'Pending Approval',
+          'Your club request was sent to app administrators for approval. You can track it in My clubs.',
+          [{ text: 'OK', onPress: () => router.replace('/(app)/club' as any) }]
         );
       }
     },

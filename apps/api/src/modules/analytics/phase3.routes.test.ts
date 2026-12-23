@@ -8,9 +8,11 @@ import { prisma } from '../../prisma/client';
 import { ensureAllSportsSeeded } from '../../lib/sportResolver';
 import { deleteUserAndRelatedData } from '../../lib/userDeletion';
 import { canDispatchPushToUser, isWithinQuietHours } from '../../lib/push';
+import { enableTestFeatures } from '../../lib/testFeatureHelper';
 
 describe('Phase 3 Retention: Goals/Streaks, Challenges/Badges/Ledger, Weekly Recap, Quiet Hours & Kudos', () => {
   let app: FastifyInstance;
+  let restoreFeatures: (() => Promise<void>) | null = null;
   const userIds: string[] = [];
   const clubIds: string[] = [];
   let runningSportId: string;
@@ -34,6 +36,7 @@ describe('Phase 3 Retention: Goals/Streaks, Challenges/Badges/Ledger, Weekly Rec
 
   before(async () => {
     process.env.NODE_ENV = 'test';
+    restoreFeatures = await enableTestFeatures(['analytics', 'goals', 'challenges', 'weeklyRecap', 'kudos']);
     app = await buildServer();
     await app.ready();
     await ensureAllSportsSeeded(prisma);
@@ -42,6 +45,7 @@ describe('Phase 3 Retention: Goals/Streaks, Challenges/Badges/Ledger, Weekly Rec
   });
 
   after(async () => {
+    await restoreFeatures?.();
     if (clubIds.length) {
       await prisma.clubMember.deleteMany({ where: { clubId: { in: clubIds } } });
       await prisma.club.deleteMany({ where: { id: { in: clubIds } } });

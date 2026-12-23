@@ -1,26 +1,17 @@
-import { Tabs } from 'expo-router';
+import { Tabs, useRouter } from 'expo-router';
 import { theme } from '../../../src/theme';
-import { Platform, View, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useQuery } from '@tanstack/react-query';
-import { eventService } from '../../../src/services/event.service';
-
-function TabBarBadge({ count }: { count: number }) {
-  if (count === 0) return null;
-  return <View style={styles.badge} />;
-}
+import { UnreadBadge } from '../../../src/components/common/UnreadBadge';
+import { useUnreadStore } from '../../../src/stores/unread.store';
+import { useFeature } from '../../../src/stores/features.store';
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
-
-  const { data: invitations = [] } = useQuery({
-    queryKey: ['my-invitations'],
-    queryFn: () => eventService.getMyInvitations(),
-    refetchInterval: 30000,
-  });
-
-  const pendingCount = invitations.length;
+  const router = useRouter();
+  const totalUnread = useUnreadStore((s) => s.totalUnread);
+  const chatEnabled = useFeature('chat');
 
   return (
     <Tabs
@@ -40,9 +31,7 @@ export default function TabLayout() {
           paddingBottom: insets.bottom > 0 ? insets.bottom : 10,
           paddingTop: 10,
         },
-        tabBarBackground: () => (
-          <View style={styles.tabBarBackground} />
-        ),
+        tabBarBackground: () => <View style={styles.tabBarBackground} />,
         tabBarActiveTintColor: theme.colors.primary,
         tabBarInactiveTintColor: theme.colors.textMuted,
         tabBarLabelStyle: {
@@ -50,13 +39,14 @@ export default function TabLayout() {
           fontSize: 11,
           marginTop: 2,
         },
-      }}>
+      }}
+    >
       <Tabs.Screen
         name="home"
         options={{
           title: 'Home',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'home' : 'home-outline'} size={22} color={color} />
+            <Ionicons name={focused ? 'home' : 'home-outline'} size={22} color={color as string} />
           ),
         }}
       />
@@ -65,37 +55,47 @@ export default function TabLayout() {
         options={{
           title: 'Explore',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'compass' : 'compass-outline'} size={22} color={color} />
+            <Ionicons name={focused ? 'compass' : 'compass-outline'} size={22} color={color as string} />
           ),
         }}
       />
       <Tabs.Screen
-        name="feed"
+        name="record"
         options={{
-          title: 'Feed',
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'newspaper' : 'newspaper-outline'} size={22} color={color} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="events"
-        options={{
-          title: 'My Runs',
-          tabBarIcon: ({ color, focused }) => (
-            <View>
-              <Ionicons name={focused ? 'footsteps' : 'footsteps-outline'} size={22} color={color} />
-              <TabBarBadge count={pendingCount} />
+          title: 'Record',
+          tabBarIcon: () => (
+            <View style={styles.recordBtn}>
+              <Ionicons name="radio-button-on" size={24} color="#FFFFFF" />
             </View>
           ),
+          tabBarLabelStyle: {
+            fontFamily: theme.typography.fontFamily.semiBold,
+            fontSize: 11,
+            marginTop: 4,
+            color: theme.colors.primary,
+          },
+        }}
+        listeners={{
+          tabPress: (e) => {
+            e.preventDefault();
+            router.push('/(app)/track' as any);
+          },
         }}
       />
       <Tabs.Screen
-        name="leaderboard"
+        name="messages"
         options={{
-          title: 'Ranking',
+          href: chatEnabled ? undefined : null,
+          title: 'Messages',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'trophy' : 'trophy-outline'} size={22} color={color} />
+            <View>
+              <Ionicons
+                name={focused ? 'chatbubbles' : 'chatbubbles-outline'}
+                size={22}
+                color={color as string}
+              />
+              <UnreadBadge count={totalUnread} />
+            </View>
           ),
         }}
       />
@@ -104,16 +104,16 @@ export default function TabLayout() {
         options={{
           title: 'Profile',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'person' : 'person-outline'} size={22} color={color} />
+            <Ionicons name={focused ? 'person' : 'person-outline'} size={22} color={color as string} />
           ),
         }}
       />
-      <Tabs.Screen
-        name="analytics"
-        options={{
-          href: null,
-        }}
-      />
+
+      {/* Secondary routes kept intact for deep links, Explore segments, Home cards & Profile shortcuts */}
+      <Tabs.Screen name="feed" options={{ href: null }} />
+      <Tabs.Screen name="events" options={{ href: null }} />
+      <Tabs.Screen name="leaderboard" options={{ href: null }} />
+      <Tabs.Screen name="analytics" options={{ href: null }} />
     </Tabs>
   );
 }
@@ -123,15 +123,20 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: theme.colors.surface,
   },
-  badge: {
-    position: 'absolute',
-    top: -2,
-    right: -4,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+  recordBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    marginTop: -16,
     backgroundColor: theme.colors.primary,
-    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: theme.colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.45,
+    shadowRadius: 8,
+    elevation: 6,
+    borderWidth: 2,
     borderColor: theme.colors.surface,
   },
 });

@@ -17,7 +17,9 @@ import {
   AlertTriangle,
   Plus,
   Search,
+  Sliders,
 } from 'lucide-react';
+import { AdminFeaturesPanel } from './AdminFeaturesPanel';
 import {
   adminApi,
   AdminApiError,
@@ -31,7 +33,7 @@ import {
   setAdminApiBaseUrl,
 } from '../utils/adminApi';
 
-type AdminSection = 'dashboard' | 'users' | 'clubs' | 'sports' | 'reports' | 'feedback' | 'audit';
+type AdminSection = 'dashboard' | 'users' | 'clubs' | 'sports' | 'reports' | 'feedback' | 'features' | 'audit';
 
 export const AdminView: React.FC = () => {
   const [sessionUser, setSessionUser] = useState<AdminSessionUser | null>(null);
@@ -566,6 +568,7 @@ export const AdminView: React.FC = () => {
     { id: 'sports', label: 'Sports Registry', icon: <Activity className="w-4 h-4" /> },
     { id: 'reports', label: 'Moderation', icon: <Flag className="w-4 h-4" /> },
     { id: 'feedback', label: 'Feedback Inbox', icon: <Mail className="w-4 h-4" /> },
+    { id: 'features', label: 'Features', icon: <Sliders className="w-4 h-4" /> },
     { id: 'audit', label: 'Audit Log', icon: <FileText className="w-4 h-4" /> },
   ];
 
@@ -1302,6 +1305,11 @@ export const AdminView: React.FC = () => {
             )}
           </div>
         </div>
+      )}
+
+      {/* FEATURE FLAGS */}
+      {section === 'features' && (
+        <AdminFeaturesPanel onNotify={notify} onError={handleApiError} />
       )}
 
       {/* AUDIT LOG */}

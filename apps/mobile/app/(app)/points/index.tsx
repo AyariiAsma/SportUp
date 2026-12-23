@@ -87,7 +87,7 @@ export default function MyPointsScreen() {
         refreshControl={
           <RefreshControl
             refreshing={isRefetching}
-            onRefresh={refetch}
+            onRefresh={() => { void refetch(); }}
             tintColor={theme.colors.primary}
           />
         }

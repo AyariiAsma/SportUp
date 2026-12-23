@@ -5,9 +5,11 @@ import { buildServer } from '../../server';
 import { prisma } from '../../prisma/client';
 import { SportActivityType, ChallengeType } from '@sportup/shared';
 import crypto from 'node:crypto';
+import { enableTestFeatures } from '../../lib/testFeatureHelper';
 
 describe('Phase 3 & 4 Social, Clubs, Kudos & Check-in API Routes', () => {
   let app: FastifyInstance;
+  let restoreFeatures: (() => Promise<void>) | null = null;
   let authToken: string;
   let testUserId: string;
   let testClubId: string;
@@ -19,6 +21,7 @@ describe('Phase 3 & 4 Social, Clubs, Kudos & Check-in API Routes', () => {
 
   before(async () => {
     process.env.NODE_ENV = 'test';
+    restoreFeatures = await enableTestFeatures(['challenges']);
     app = await buildServer();
     await app.ready();
 
@@ -70,6 +73,7 @@ describe('Phase 3 & 4 Social, Clubs, Kudos & Check-in API Routes', () => {
   });
 
   after(async () => {
+    await restoreFeatures?.();
     await prisma.activityKudos.deleteMany({ where: { userId: testUserId } });
     await prisma.userChallenge.deleteMany({ where: { userId: testUserId } });
     await prisma.challenge.deleteMany({ where: { title: { contains: 'Test' } } });

@@ -8,6 +8,7 @@ import { buildServer } from '../../server';
 import { prisma } from '../../prisma/client';
 import { ensureAllSportsSeeded } from '../../lib/sportResolver';
 import { deleteUserAndRelatedData } from '../../lib/userDeletion';
+import { enableTestFeatures } from '../../lib/testFeatureHelper';
 
 /**
  * Builds a minimal valid uncompressed or DEFLATE ZIP buffer in memory for Strava ZIP tests.
@@ -110,6 +111,7 @@ function buildMinimalFitBuffer(): Buffer {
 
 describe('Phase 4 Growth: Strava ZIP/FIT/TCX Import, Feedback Admin Inbox, Review 90d Cooldown, Invites & Legal', () => {
   let app: FastifyInstance;
+  let restoreFeatures: (() => Promise<void>) | null = null;
   const userIds: string[] = [];
   const clubIds: string[] = [];
   const eventIds: string[] = [];
@@ -135,6 +137,7 @@ describe('Phase 4 Growth: Strava ZIP/FIT/TCX Import, Feedback Admin Inbox, Revie
 
   before(async () => {
     process.env.NODE_ENV = 'test';
+    restoreFeatures = await enableTestFeatures(['stravaImport', 'feedbackInbox', 'storeReview', 'inviteLinks']);
     app = await buildServer();
     await app.ready();
     await ensureAllSportsSeeded(prisma);
@@ -143,6 +146,7 @@ describe('Phase 4 Growth: Strava ZIP/FIT/TCX Import, Feedback Admin Inbox, Revie
   });
 
   after(async () => {
+    await restoreFeatures?.();
     if (eventIds.length) {
       await prisma.eventParticipant.deleteMany({ where: { eventId: { in: eventIds } } });
       await prisma.event.deleteMany({ where: { id: { in: eventIds } } });

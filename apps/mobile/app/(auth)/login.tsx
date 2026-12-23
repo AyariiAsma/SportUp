@@ -2,15 +2,17 @@ import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { Ionicons } from '@expo/vector-icons';
 import { loginSchema, type LoginInput } from '@sportup/shared';
 import { theme } from '../../src/theme';
-import { AppTextInput, FormScreen, StickyActionBar } from '../../src/components/common';
+import { AppTextInput, FormScreen, StickyActionBar, GoogleSignInButton } from '../../src/components/common';
 import { authService } from '../../src/services/auth.service';
 import { useState } from 'react';
 
 export default function LoginScreen() {
   const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   const { control, handleSubmit, formState: { errors } } = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
@@ -84,21 +86,49 @@ export default function LoginScreen() {
             <AppTextInput
               label="Password"
               placeholder="••••••••"
-              secureTextEntry
+              secureTextEntry={!showPassword}
               autoComplete="password"
               returnKeyType="done"
-              onSubmitEditing={handleSubmit(onSubmit)}
+              onSubmitEditing={() => { void handleSubmit(onSubmit)(); }}
               onBlur={onBlur}
               onChangeText={onChange}
               value={value}
               error={errors.password?.message}
+              rightIcon={
+                <TouchableOpacity
+                  onPress={() => setShowPassword((prev) => !prev)}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  <Ionicons
+                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={20}
+                    color={theme.colors.textMuted}
+                  />
+                </TouchableOpacity>
+              }
             />
           )}
         />
 
-        <TouchableOpacity style={styles.forgotPassword}>
+        <TouchableOpacity
+          style={styles.forgotPassword}
+          onPress={() => router.push('/(auth)/forgot-password' as any)}
+        >
           <Text style={styles.forgotPasswordText} maxFontSizeMultiplier={1.3}>Forgot Password?</Text>
         </TouchableOpacity>
+
+        <View style={styles.dividerRow}>
+          <View style={styles.dividerLine} />
+          <Text style={styles.dividerText}>OR</Text>
+          <View style={styles.dividerLine} />
+        </View>
+
+        <GoogleSignInButton
+          label="Sign in with Google"
+          disabled={isLoading}
+        />
       </View>
     </FormScreen>
   );
@@ -136,6 +166,22 @@ const styles = StyleSheet.create({
     color: theme.colors.primary,
     fontFamily: theme.typography.fontFamily.medium,
     fontSize: theme.typography.size.sm,
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginVertical: theme.spacing.md,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  dividerText: {
+    color: theme.colors.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
   },
   footerRow: {
     flexDirection: 'row',

@@ -1,8 +1,11 @@
 import { FastifyInstance } from 'fastify';
 import { prisma } from '../../prisma/client';
 import { createReportSchema } from '@sportup/shared';
+import { requireFeature } from '../../lib/featureFlags';
 
 export async function reportRoutes(app: FastifyInstance) {
+  app.addHook('preHandler', requireFeature('events'));
+
   // ─── Submit Report ─────────────────────────────────────
 
   app.post('/', { preHandler: [app.authenticate] }, async (request, reply) => {

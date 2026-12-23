@@ -156,7 +156,7 @@ export default function VerifyResetCodeScreen() {
             maxLength={6}
             autoComplete="one-time-code"
             returnKeyType="done"
-            onSubmitEditing={handleSubmit(onSubmit)}
+            onSubmitEditing={() => { void handleSubmit(onSubmit)(); }}
             onBlur={onBlur}
             onChangeText={(txt) => {
               setErrorMsg(null);

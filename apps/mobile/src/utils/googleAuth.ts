@@ -1,4 +1,5 @@
-import { Platform } from 'react-native';
+import { Platform, TurboModuleRegistry } from 'react-native';
+import Constants from 'expo-constants';
 
 export type GoogleClientErrorCode =
   | 'CANCELLED'
@@ -23,7 +24,12 @@ let isConfigured = false;
 
 function getGoogleSigninModule(): any | null {
   if (Platform.OS === 'web') return null;
+  // Never evaluate @react-native-google-signin/google-signin in Expo Go or when native binary lacks RNGoogleSignin
+  if (Constants.appOwnership === 'expo') return null;
   try {
+    if (!TurboModuleRegistry.get('RNGoogleSignin')) {
+      return null;
+    }
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const mod = require('@react-native-google-signin/google-signin');
     return mod;

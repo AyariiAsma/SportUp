@@ -56,7 +56,7 @@ export function MentionTextInput({ value, onChangeText, placeholder, style }: Pr
     onChangeText(`${before}@${user.username} ${after}`);
     setMentionQuery(null);
     setResults([]);
-    setTimeout(() => inputRef.current?.focus(), 50);
+    setTimeout(() => (inputRef.current as any)?.focus?.(), 50);
   };
 
   const showDropdown = (results.length > 0 || isSearching) && mentionQuery !== null;
@@ -87,7 +87,7 @@ export function MentionTextInput({ value, onChangeText, placeholder, style }: Pr
         </View>
       )}
       <TextInput
-        ref={inputRef}
+        ref={inputRef as any}
         style={styles.input}
         value={value}
         onChangeText={handleChange}

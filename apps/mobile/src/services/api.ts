@@ -22,7 +22,7 @@ export const getApiUrl = (): string => {
     }
   }
 
-  return 'https://sportup-8icn.onrender.com/api/v1';
+  return 'https://sportup-api.onrender.com/api/v1';
 };
 
 export const api = axios.create({
@@ -50,12 +50,25 @@ const processQueue = (error: any, token: string | null = null) => {
   failedQueue = [];
 };
 
+// In-memory access token cache to avoid async SecureStore IPC on every request
+let cachedAccessToken: string | null | undefined = undefined;
+
+export function setCachedAccessToken(token: string | null): void {
+  cachedAccessToken = token;
+}
+
+export function clearCachedAccessToken(): void {
+  cachedAccessToken = null;
+}
+
 // Request interceptor: attach token and track slow cold starts
 api.interceptors.request.use(
   async (config: any) => {
-    const token = await storage.getItem('access_token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+    if (cachedAccessToken === undefined) {
+      cachedAccessToken = await storage.getItem('access_token');
+    }
+    if (cachedAccessToken) {
+      config.headers.Authorization = `Bearer ${cachedAccessToken}`;
     }
     config._wakeTimer = setTimeout(() => {
       useServerStatusStore.getState().setWakingUp(true);
@@ -129,6 +142,7 @@ api.interceptors.response.use(
 
         await storage.setItem('access_token', newAccessToken);
         await storage.setItem('refresh_token', newRefreshToken);
+        cachedAccessToken = newAccessToken;
 
         api.defaults.headers.common.Authorization = `Bearer ${newAccessToken}`;
         originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
@@ -138,6 +152,7 @@ api.interceptors.response.use(
       } catch (refreshError) {
         processQueue(refreshError, null);
         // Clear tokens on failed refresh
+        cachedAccessToken = null;
         await storage.deleteItem('access_token');
         await storage.deleteItem('refresh_token');
         return Promise.reject(refreshError);

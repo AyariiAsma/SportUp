@@ -200,4 +200,37 @@ export const adminService = {
     const res = await api.patch(`/admin/feedback/${id}`, body);
     return res.data.data;
   },
+
+  async listFeatures() {
+    const res = await api.get('/admin/features');
+    return res.data as {
+      success: boolean;
+      data: any[];
+      presets: Record<'MINIMAL' | 'STANDARD' | 'FULL', Record<string, boolean>>;
+    };
+  },
+
+  async updateFeature(
+    key: string,
+    body: {
+      enabled?: boolean;
+      rolloutPercent?: number;
+      allowUserIds?: string[];
+      denyUserIds?: string[];
+      note?: string | null;
+    }
+  ) {
+    const res = await api.patch(`/admin/features/${key}`, body);
+    return res.data;
+  },
+
+  async applyFeaturePreset(preset: 'MINIMAL' | 'STANDARD' | 'FULL', note?: string) {
+    const res = await api.post('/admin/features/preset', { preset, note });
+    return res.data;
+  },
+
+  async resetFeatures() {
+    const res = await api.post('/admin/features/reset');
+    return res.data;
+  },
 };

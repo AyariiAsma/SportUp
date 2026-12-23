@@ -1,6 +1,6 @@
 import { View, Text, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, ScrollView, Platform, TextInput as RNTextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { theme } from '../../../src/theme';
 import { useLocationStore } from '../../../src/stores/location.store';
@@ -9,10 +9,18 @@ import { sportService } from '../../../src/services/sport.service';
 import { EventCard } from '../../../src/components/events/EventCard';
 
 import { useAuthStore } from '../../../src/stores/auth.store';
-import { useState } from 'react';
+import { useFeature } from '../../../src/stores/features.store';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import MapView, { Marker, Callout } from '../../../src/components/common/MapView';
 import { SportSwitcherChips } from '../../../src/components/common/SportSwitcherChips';
+import { ListSkeleton } from '../../../src/components/common/Skeleton';
 import { Ionicons } from '@expo/vector-icons';
+
+const PartnersBrowseScreen = React.lazy(() => import('../partners/index'));
+const ClubsScreen = React.lazy(() => import('../club/index'));
+const FeedScreen = React.lazy(() => import('./feed'));
+
+type ExploreSegment = 'events' | 'partners' | 'clubs' | 'feed';
 
 const SPORT_EMOJIS: Record<string, string> = {
   Running: '🏃',
@@ -29,12 +37,49 @@ const SPORT_EMOJIS: Record<string, string> = {
 
 export default function ExploreScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ segment?: string; q?: string }>();
   const { user } = useAuthStore();
   const { latitude, longitude, city } = useLocationStore();
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(params.q || '');
   const [selectedSportId, setSelectedSportId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
   const [isGlobal, setIsGlobal] = useState(false);
+
+  const eventsEnabled = useFeature('events');
+  const partnersEnabled = useFeature('partners');
+  const clubsEnabled = useFeature('clubs');
+  const feedEnabled = useFeature('feed');
+
+  const segments = useMemo(() => {
+    const list: Array<{ key: ExploreSegment; label: string }> = [];
+    if (eventsEnabled) list.push({ key: 'events', label: 'Events' });
+    if (partnersEnabled) list.push({ key: 'partners', label: 'Partners' });
+    if (clubsEnabled) list.push({ key: 'clubs', label: 'Clubs' });
+    if (feedEnabled) list.push({ key: 'feed', label: 'Feed' });
+    return list;
+  }, [eventsEnabled, partnersEnabled, clubsEnabled, feedEnabled]);
+
+  const [activeSegment, setActiveSegment] = useState<ExploreSegment>(
+    (params.segment as ExploreSegment) || 'events'
+  );
+
+  useEffect(() => {
+    if (params.segment && segments.some((s) => s.key === params.segment)) {
+      setActiveSegment(params.segment as ExploreSegment);
+    }
+  }, [params.segment, segments]);
+
+  useEffect(() => {
+    if (typeof params.q === 'string') {
+      setSearch(params.q);
+    }
+  }, [params.q]);
+
+  useEffect(() => {
+    if (segments.length > 0 && !segments.some((s) => s.key === activeSegment)) {
+      setActiveSegment(segments[0].key);
+    }
+  }, [segments, activeSegment]);
 
   const displayLocation = isGlobal ? 'Global' : (city || user?.region || user?.city || user?.locality || 'Near you');
 
@@ -70,8 +115,54 @@ export default function ExploreScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* ── Header ── */}
-      <View style={styles.header}>
+      {/* ── Segmented Control (Events | Partners | Clubs | Feed) ── */}
+      {segments.length > 1 && (
+        <View style={styles.exploreTabsWrap}>
+          {segments.map((seg) => {
+            const active = activeSegment === seg.key;
+            return (
+              <TouchableOpacity
+                key={seg.key}
+                style={[styles.exploreTabBtn, active && styles.exploreTabBtnActive]}
+                onPress={() => setActiveSegment(seg.key)}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.exploreTabText, active && styles.exploreTabTextActive]}>
+                  {seg.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
+
+      {segments.length === 0 ? (
+        <View style={styles.center}>
+          <Ionicons name="compass-outline" size={40} color={theme.colors.textMuted} />
+          <Text style={styles.emptyTitle}>Explore is currently unavailable.</Text>
+        </View>
+      ) : activeSegment === 'partners' ? (
+        <View style={{ flex: 1 }}>
+          <Suspense fallback={<ListSkeleton count={4} />}>
+            <PartnersBrowseScreen />
+          </Suspense>
+        </View>
+      ) : activeSegment === 'clubs' ? (
+        <View style={{ flex: 1 }}>
+          <Suspense fallback={<ListSkeleton count={4} />}>
+            <ClubsScreen />
+          </Suspense>
+        </View>
+      ) : activeSegment === 'feed' ? (
+        <View style={{ flex: 1 }}>
+          <Suspense fallback={<ListSkeleton count={4} />}>
+            <FeedScreen />
+          </Suspense>
+        </View>
+      ) : (
+        <>
+          {/* ── Header ── */}
+          <View style={styles.header}>
         <View>
           <Text style={styles.greeting}>Explore Activities</Text>
           <View style={styles.locationRow}>
@@ -178,7 +269,7 @@ export default function ExploreScreen() {
       ) : Platform.OS !== 'web' ? (
         <View style={styles.mapContainer}>
           <MapView
-            style={styles.map}
+            style={styles.map as any}
             initialRegion={{
               latitude: latitude || 48.8566,
               longitude: longitude || 2.3522,
@@ -218,6 +309,8 @@ export default function ExploreScreen() {
       >
         <Ionicons name="add" size={28} color="#fff" />
       </TouchableOpacity>
+        </>
+      )}
     </SafeAreaView>
   );
 }
@@ -226,6 +319,36 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: theme.colors.background,
+  },
+  exploreTabsWrap: {
+    flexDirection: 'row',
+    marginHorizontal: theme.spacing.lg,
+    marginTop: theme.spacing.sm,
+    marginBottom: theme.spacing.xs,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.border.radius.md,
+    padding: 4,
+    gap: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+  },
+  exploreTabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: theme.border.radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  exploreTabBtnActive: {
+    backgroundColor: theme.colors.primary,
+  },
+  exploreTabText: {
+    color: theme.colors.textMuted,
+    fontSize: 12,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  exploreTabTextActive: {
+    color: '#FFFFFF',
   },
   header: {
     flexDirection: 'row',

@@ -10,8 +10,11 @@ import {
   haversineDistance,
   scorePartnerMatch,
 } from '@sportup/shared';
+import { isFeatureEnabledForUser, requireFeature } from '../../lib/featureFlags';
 
 export async function partnerRoutes(app: FastifyInstance) {
+  app.addHook('preHandler', requireFeature('partners'));
+
   // ─── Browse Partner Requests (Paginated + Nearby + Filters) ──
   app.get('/', async (request, reply) => {
     const query = partnerQuerySchema.parse(request.query);
@@ -365,22 +368,24 @@ export async function partnerRoutes(app: FastifyInstance) {
         include: { sport: true },
       });
 
-      const directKey = buildDirectChatKey(userId, joinReq.requesterId);
-      const conv = await prisma.conversation.upsert({
-        where: { directKey },
-        create: {
-          type: 'DIRECT',
-          directKey,
-          members: {
-            create: [
-              { userId, role: 'MEMBER' },
-              { userId: joinReq.requesterId, role: 'MEMBER' },
-            ],
+      if (await isFeatureEnabledForUser('chat', userId)) {
+        const directKey = buildDirectChatKey(userId, joinReq.requesterId);
+        const conv = await prisma.conversation.upsert({
+          where: { directKey },
+          create: {
+            type: 'DIRECT',
+            directKey,
+            members: {
+              create: [
+                { userId, role: 'MEMBER' },
+                { userId: joinReq.requesterId, role: 'MEMBER' },
+              ],
+            },
           },
-        },
-        update: {},
-      });
-      conversationId = conv.id;
+          update: {},
+        });
+        conversationId = conv.id;
+      }
 
       await prisma.notification.create({
         data: {

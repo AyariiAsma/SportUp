@@ -2,6 +2,7 @@ import { View, Text, StyleSheet, FlatList, ActivityIndicator, SafeAreaView, Touc
 import { useRouter } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { notificationService, type Notification } from '../../src/services/notification.service';
+import { resolveNotificationRoute } from '../../src/utils/notificationRouting';
 import { theme } from '../../src/theme';
 import { Button } from '../../src/components/common/Button';
 import { formatDistanceToNow } from 'date-fns';
@@ -119,23 +120,9 @@ export default function NotificationCenterScreen() {
             markReadMutation.mutate(item.id);
           }
           const meta = item.metadata || item.data || {};
-          const conversationId = meta.conversationId;
-          const activityId = meta.activityId || meta.runSessionId;
-          const partnerRequestId = meta.partnerRequestId;
-          const clubId = meta.clubId;
-          const eventId = meta.eventId;
-          if (conversationId) {
-            router.push(`/(app)/chat/${conversationId}` as any);
-          } else if (partnerRequestId) {
-            router.push(`/(app)/partners/${partnerRequestId}` as any);
-          } else if (activityId) {
-            router.push(`/(app)/run/${activityId}` as any);
-          } else if (meta.screen === 'points' || item.type === 'POINTS_EARNED' || item.type === 'RANK_UP') {
-            router.push('/(app)/points' as any);
-          } else if (eventId) {
-            router.push(`/(app)/event/${eventId}` as any);
-          } else if (clubId) {
-            router.push(`/(app)/club/${clubId}` as any);
+          const route = resolveNotificationRoute(meta, item.type);
+          if (route) {
+            router.push(route as any);
           }
         }}
         activeOpacity={0.8}

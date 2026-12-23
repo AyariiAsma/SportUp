@@ -118,7 +118,7 @@ export default function RouteBuilderScreen() {
 
         <View style={styles.mapCard}>
           <MapView
-            style={styles.map}
+            style={styles.map as any}
             initialRegion={{
               latitude: 36.8065,
               longitude: 10.1815,

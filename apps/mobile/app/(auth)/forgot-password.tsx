@@ -155,7 +155,7 @@ export default function ForgotPasswordScreen() {
             autoCapitalize="none"
             autoComplete="email"
             returnKeyType="done"
-            onSubmitEditing={handleSubmit(onSubmit)}
+            onSubmitEditing={() => { void handleSubmit(onSubmit)(); }}
             onBlur={onBlur}
             onChangeText={(val) => {
               setErrorMsg(null);

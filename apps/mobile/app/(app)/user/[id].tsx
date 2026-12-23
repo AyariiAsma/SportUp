@@ -130,7 +130,7 @@ export default function UserProfileScreen() {
         refreshControl={
           <RefreshControl
             refreshing={isLoading}
-            onRefresh={refetch}
+            onRefresh={() => { void refetch(); }}
             tintColor={theme.colors.primary}
             colors={[theme.colors.primary]}
           />

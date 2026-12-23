@@ -2,8 +2,11 @@ import { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { prisma } from '../../prisma/client';
 import { NotificationType } from '@sportup/shared';
 import { canDispatchPushToUser, sendExpoPushBatch } from '../../lib/push';
+import { requireFeature } from '../../lib/featureFlags';
 
 export const kudosRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
+  fastify.addHook('preHandler', requireFeature('kudos'));
+
   // POST /runs/:id/kudos - toggle kudos
   fastify.post<{ Params: { id: string } }>('/:id/kudos', async (request, reply) => {
     await request.jwtVerify();

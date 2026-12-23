@@ -104,7 +104,7 @@ export default function ChallengesScreen() {
           refreshControl={
             <RefreshControl
               refreshing={badgesLoading}
-              onRefresh={refetchBadges}
+              onRefresh={() => { void refetchBadges(); }}
               tintColor={theme.colors.primary}
             />
           }
@@ -205,7 +205,7 @@ export default function ChallengesScreen() {
           refreshControl={
             <RefreshControl
               refreshing={isLoading}
-              onRefresh={tab === 'all' ? refetchAll : refetchMy}
+              onRefresh={() => { void (tab === 'all' ? refetchAll() : refetchMy()); }}
               tintColor={theme.colors.primary}
             />
           }

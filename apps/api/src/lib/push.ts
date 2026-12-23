@@ -1,4 +1,6 @@
 import { PrismaClient } from '@prisma/client';
+import { FeatureKey } from '@sportup/shared';
+import { isFeatureEnabledForUser } from './featureFlags';
 
 export interface ExpoPushMessage {
   to: string;
@@ -64,9 +66,23 @@ export function isWithinQuietHours(
   return currentMin >= startMin || currentMin < endMin;
 }
 
+const CATEGORY_FEATURE_MAP: Partial<Record<PushCategoryKey, FeatureKey>> = {
+  notifyEventInvite: 'events',
+  notifyEventReminder: 'events',
+  notifyNearbyEvent: 'events',
+  notifyPostLike: 'feed',
+  notifyMentions: 'feed',
+  notifyComments: 'feed',
+  notifyPartnerRequest: 'partners',
+  notifyMessages: 'chat',
+  notifyKudos: 'kudos',
+  notifyChallenges: 'challenges',
+  notifyWeeklyRecap: 'weeklyRecap',
+};
+
 /**
  * Checks whether a single user should receive an Expo push for a given notification category,
- * honoring per-category opt-outs and quiet hours.
+ * honoring feature flags, per-category opt-outs and quiet hours.
  */
 export async function canDispatchPushToUser(
   prisma: PrismaClient,
@@ -74,6 +90,14 @@ export async function canDispatchPushToUser(
   category?: PushCategoryKey,
   now: Date = new Date()
 ): Promise<{ allowed: boolean; expoPushToken: string | null }> {
+  if (!(await isFeatureEnabledForUser('notifications', userId))) {
+    return { allowed: false, expoPushToken: null };
+  }
+  const categoryFeature = category ? CATEGORY_FEATURE_MAP[category] : undefined;
+  if (categoryFeature && !(await isFeatureEnabledForUser(categoryFeature, userId))) {
+    return { allowed: false, expoPushToken: null };
+  }
+
   const [user, settings] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { expoPushToken: true, isActive: true } }),
     prisma.userSettings.findUnique({ where: { userId } }),

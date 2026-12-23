@@ -558,7 +558,7 @@ export default function LiveRunScreen() {
         visible={showSaveModal}
         transparent
         animationType="slide"
-        onRequestClose={() => !isSaving && setShowSaveModal(false)}
+        onRequestClose={() => { if (!isSaving) setShowSaveModal(false); }}
       >
         <KeyboardProvider>
           <KeyboardAvoidingView style={styles.modalOverlay} behavior="padding">

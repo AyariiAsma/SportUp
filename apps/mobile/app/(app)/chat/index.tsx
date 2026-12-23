@@ -165,7 +165,7 @@ export default function ChatListScreen() {
           refreshControl={
             <RefreshControl
               refreshing={isLoading}
-              onRefresh={refetch}
+              onRefresh={() => { void refetch(); }}
               tintColor={theme.colors.primary}
             />
           }

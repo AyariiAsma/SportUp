@@ -21,6 +21,8 @@ import { SPORT_LIST, type SportLevel } from '@sportup/shared';
 import { pointsService, type SportLeaderboardEntry } from '../../../src/services/points.service';
 import { clubService } from '../../../src/services/club.service';
 import { useAuthStore } from '../../../src/stores/auth.store';
+import { useFeature } from '../../../src/stores/features.store';
+import { StickyActionBar } from '../../../src/components/common/StickyActionBar';
 import { resolveMediaUrl } from '../../../src/services/post.service';
 import { theme } from '../../../src/theme';
 
@@ -137,6 +139,7 @@ function RankRow({
 export default function LeaderboardScreen() {
   const router = useRouter();
   const { user } = useAuthStore();
+  const advancedFiltersEnabled = useFeature('leaderboardAdvancedFilters');
 
   const [selectedSport, setSelectedSport] = useState<string>('all');
   const [period, setPeriod] = useState<'week' | 'month' | 'all'>('all');
@@ -144,6 +147,9 @@ export default function LeaderboardScreen() {
   const [selectedClubId, setSelectedClubId] = useState<string | undefined>(undefined);
   const [nearMe, setNearMe] = useState(false);
   const [inspectUserId, setInspectUserId] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draftScope, setDraftScope] = useState<'global' | 'following' | 'club'>('global');
+  const [draftClubId, setDraftClubId] = useState<string | undefined>(undefined);
 
   const { data: myClubsData } = useQuery({
     queryKey: ['clubs', 'me'],
@@ -151,8 +157,38 @@ export default function LeaderboardScreen() {
   });
   const activeClubs = myClubsData?.activeClubs ?? [];
 
+  const clubsForSelectedSport =
+    selectedSport === 'all'
+      ? activeClubs
+      : activeClubs.filter(
+          (c) =>
+            c.sport?.name?.toLowerCase() === selectedSport.toLowerCase() ||
+            c.sportId === selectedSport
+        );
+
   const activeClubId =
-    scope === 'club' ? selectedClubId || activeClubs[0]?.id : undefined;
+    scope === 'club' ? selectedClubId || clubsForSelectedSport[0]?.id : undefined;
+  const activeClubName = activeClubs.find((c) => c.id === activeClubId)?.name;
+
+  const openFilterModal = () => {
+    setDraftScope(scope === 'following' || scope === 'club' ? scope : 'global');
+    setDraftClubId(selectedClubId || clubsForSelectedSport[0]?.id);
+    setFilterOpen(true);
+  };
+
+  const applyFilter = () => {
+    setScope(draftScope);
+    setSelectedClubId(draftScope === 'club' ? draftClubId || clubsForSelectedSport[0]?.id : undefined);
+    setFilterOpen(false);
+  };
+
+  const resetFilter = () => {
+    setDraftScope('global');
+    setDraftClubId(undefined);
+    setScope('global');
+    setSelectedClubId(undefined);
+    setFilterOpen(false);
+  };
 
   const { data, isLoading, refetch, isRefetching } = useQuery({
     queryKey: ['points-leaderboard', selectedSport, period, scope, activeClubId, nearMe],
@@ -244,14 +280,14 @@ export default function LeaderboardScreen() {
           })}
         </ScrollView>
 
-        {/* Period & Scope Tabs */}
-        <View style={styles.tabsRow}>
+        {/* Period & Simple Filter Button */}
+        <View style={[styles.tabsRow, { justifyContent: 'space-between' }]}>
           <View style={styles.segmented}>
             {(
               [
+                { id: 'all', label: 'All' },
                 { id: 'week', label: 'Week' },
                 { id: 'month', label: 'Month' },
-                { id: 'all', label: 'All Time' },
               ] as const
             ).map((p) => (
               <TouchableOpacity
@@ -266,27 +302,69 @@ export default function LeaderboardScreen() {
             ))}
           </View>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-            <View style={styles.segmented}>
-              {(
-                [
-                  { id: 'global', label: 'Global' },
-                  { id: 'city', label: user?.city ? `City (${user.city})` : 'City' },
-                  { id: 'club', label: 'Club' },
-                  { id: 'following', label: 'Following' },
-                ] as const
-              ).map((s) => (
-                <TouchableOpacity
-                  key={s.id}
-                  onPress={() => setScope(s.id)}
-                  style={[styles.segBtn, scope === s.id && styles.segBtnActive]}
-                >
-                  <Text style={[styles.segText, scope === s.id && styles.segTextActive]}>
-                    {s.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+          <TouchableOpacity
+            onPress={openFilterModal}
+            style={[
+              styles.segBtn,
+              {
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: scope !== 'global' ? theme.colors.primary : 'rgba(255,255,255,0.12)',
+                paddingHorizontal: 12,
+              },
+              scope !== 'global' && styles.segBtnActive,
+            ]}
+          >
+            <Ionicons name="options-outline" size={14} color="#fff" />
+            <Text style={[styles.segText, { color: '#fff' }]}>Filter</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Active filter removable chip */}
+        {(scope === 'following' || scope === 'club') && (
+          <View style={{ flexDirection: 'row', paddingHorizontal: 16, marginTop: 6 }}>
+            <TouchableOpacity
+              onPress={resetFilter}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 9999,
+                backgroundColor: 'rgba(255,107,53,0.16)',
+                borderWidth: 1,
+                borderColor: theme.colors.primary,
+              }}
+            >
+              <Text style={{ color: theme.colors.primary, fontSize: 12, fontWeight: '700' }}>
+                {scope === 'following'
+                  ? 'Following'
+                  : `Club: ${activeClubName || 'Selected'}`}
+              </Text>
+              <Ionicons name="close" size={14} color={theme.colors.primary} />
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Advanced City / Near Me controls gated behind feature flag */}
+        {advancedFiltersEnabled && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: 16, marginTop: 6 }}>
+            <TouchableOpacity
+              onPress={() => setScope(scope === 'city' ? 'global' : 'city')}
+              style={[
+                styles.segBtn,
+                { borderRadius: 10, borderWidth: 1, borderColor: scope === 'city' ? theme.colors.primary : 'rgba(255,255,255,0.1)' },
+                scope === 'city' && styles.segBtnActive,
+              ]}
+            >
+              <Text style={[styles.segText, scope === 'city' && styles.segTextActive]}>
+                {user?.city ? `City (${user.city})` : 'City'}
+              </Text>
+            </TouchableOpacity>
             <TouchableOpacity
               onPress={() => setNearMe((v) => !v)}
               style={[
@@ -298,29 +376,111 @@ export default function LeaderboardScreen() {
               <Text style={[styles.segText, nearMe && styles.segTextActive]}>Near Me</Text>
             </TouchableOpacity>
           </ScrollView>
-        </View>
-        {scope === 'club' && activeClubs.length > 0 && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.sportChipsRow}
-          >
-            {activeClubs.map((c) => {
-              const chosen = (activeClubId || activeClubs[0]?.id) === c.id;
-              return (
-                <TouchableOpacity
-                  key={c.id}
-                  onPress={() => setSelectedClubId(c.id)}
-                  style={[styles.sportChip, chosen && styles.sportChipActive]}
-                >
-                  <Text style={[styles.sportChipText, chosen && styles.sportChipTextActive]}>
-                    {c.name}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
         )}
+
+        {/* Filter Bottom Sheet Modal */}
+        <Modal
+          visible={filterOpen}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setFilterOpen(false)}
+        >
+          <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' }}>
+            <View
+              style={{
+                backgroundColor: theme.colors.surface,
+                borderTopLeftRadius: 20,
+                borderTopRightRadius: 20,
+                padding: 20,
+                gap: 12,
+              }}
+            >
+              <Text style={{ color: theme.colors.text, fontSize: 18, fontWeight: '800' }}>
+                Filter Leaderboard
+              </Text>
+              {(
+                [
+                  { id: 'global', label: 'Everyone' },
+                  { id: 'following', label: 'Following' },
+                  { id: 'club', label: 'Club' },
+                ] as const
+              ).map((opt) => (
+                <TouchableOpacity
+                  key={opt.id}
+                  onPress={() => setDraftScope(opt.id)}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: 14,
+                    borderRadius: 12,
+                    backgroundColor:
+                      draftScope === opt.id ? 'rgba(255,107,53,0.16)' : theme.colors.surfaceElevated,
+                    borderWidth: 1,
+                    borderColor:
+                      draftScope === opt.id ? theme.colors.primary : 'rgba(255,255,255,0.06)',
+                  }}
+                >
+                  <Text style={{ color: theme.colors.text, fontSize: 14, fontWeight: '700' }}>
+                    {opt.label}
+                  </Text>
+                  {draftScope === opt.id && (
+                    <Ionicons name="checkmark-circle" size={18} color={theme.colors.primary} />
+                  )}
+                </TouchableOpacity>
+              ))}
+
+              {draftScope === 'club' && (
+                <View style={{ gap: 6 }}>
+                  <Text style={{ color: theme.colors.textMuted, fontSize: 12, fontWeight: '600' }}>
+                    Clubs in selected sport
+                  </Text>
+                  {clubsForSelectedSport.length === 0 ? (
+                    <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
+                      No clubs found for this sport.
+                    </Text>
+                  ) : (
+                    <ScrollView style={{ maxHeight: 160 }}>
+                      {clubsForSelectedSport.map((c) => {
+                        const chosen = (draftClubId || clubsForSelectedSport[0]?.id) === c.id;
+                        return (
+                          <TouchableOpacity
+                            key={c.id}
+                            onPress={() => setDraftClubId(c.id)}
+                            style={{
+                              padding: 12,
+                              borderRadius: 10,
+                              marginBottom: 6,
+                              backgroundColor: chosen
+                                ? theme.colors.primary
+                                : theme.colors.surfaceElevated,
+                            }}
+                          >
+                            <Text style={{ color: '#fff', fontSize: 13, fontWeight: '700' }}>
+                              {c.name}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+                </View>
+              )}
+
+              <StickyActionBar
+                secondaryButton={{
+                  title: 'Reset',
+                  variant: 'outline',
+                  onPress: resetFilter,
+                }}
+                primaryButton={{
+                  title: 'Apply',
+                  onPress: applyFilter,
+                }}
+              />
+            </View>
+          </View>
+        </Modal>
       </View>
 
       {isLoading ? (
@@ -362,7 +522,7 @@ export default function LeaderboardScreen() {
           refreshControl={
             <RefreshControl
               refreshing={isRefetching}
-              onRefresh={refetch}
+              onRefresh={() => { void refetch(); }}
               tintColor={theme.colors.primary}
             />
           }

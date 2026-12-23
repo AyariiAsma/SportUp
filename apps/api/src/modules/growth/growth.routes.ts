@@ -7,6 +7,7 @@ import {
   STORE_SCREENSHOT_CHECKLIST,
   submitFeedbackSchema,
 } from '@sportup/shared';
+import { requireFeature } from '../../lib/featureFlags';
 
 const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
 
@@ -98,7 +99,7 @@ export async function growthRoutes(app: FastifyInstance) {
   app.post(
     '/feedback',
     {
-      preHandler: [app.authenticate],
+      preHandler: [app.authenticate, requireFeature('feedbackInbox')],
       config: { rateLimit: { max: 10, timeWindow: '15 minutes' } },
     },
     async (request, reply) => {
@@ -124,7 +125,7 @@ export async function growthRoutes(app: FastifyInstance) {
     }
   );
 
-  app.get('/feedback/mine', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/feedback/mine', { preHandler: [app.authenticate, requireFeature('feedbackInbox')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const items = await prisma.appFeedback.findMany({
       where: { userId },
@@ -135,7 +136,7 @@ export async function growthRoutes(app: FastifyInstance) {
   });
 
   // ─── Store Review Prompt 90-Day Cooldown Guard ───────────
-  app.post('/review-prompt/check', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.post('/review-prompt/check', { preHandler: [app.authenticate, requireFeature('storeReview')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const body = reviewPromptCheckSchema.parse(request.body);
 
@@ -177,6 +178,7 @@ export async function growthRoutes(app: FastifyInstance) {
   // ─── Invite Deep Link Preview ("join club", "join event", "run with me") ──
   app.get<{ Params: { type: string; id: string } }>(
     '/invite/:type/:id',
+    { preHandler: [requireFeature('inviteLinks')] },
     async (request, reply) => {
       const { type, id } = request.params;
       if (type !== 'club' && type !== 'event' && type !== 'run') {

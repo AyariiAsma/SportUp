@@ -9,6 +9,7 @@ import {
 import { buildRank } from '../rank/rank.service';
 import { deleteUserAndRelatedData } from '../../lib/userDeletion';
 import { syncUserPreferredSportsAndCommunities } from '../../lib/sportCommunitySync';
+import { isFeatureEnabledForUser } from '../../lib/featureFlags';
 
 // Helper: build full user profile with running stats
 async function buildUserProfile(userId: string, currentUserId?: string | null) {
@@ -156,48 +157,60 @@ export async function userRoutes(app: FastifyInstance) {
     );
     const city = queryCity?.trim() || user.city?.trim() || null;
 
+    const [partnersEnabled, eventsEnabled, clubsEnabled] = await Promise.all([
+      isFeatureEnabledForUser('partners', id),
+      isFeatureEnabledForUser('events', id),
+      isFeatureEnabledForUser('clubs', id),
+    ]);
+
     const [candidatePartners, eventsRaw, clubsRaw] = await Promise.all([
-      prisma.partnerRequest.findMany({
-        where: {
-          authorId: { not: id },
-          status: 'OPEN',
-          ...(sportIds.length > 0 ? { sportId: { in: sportIds } } : {}),
-        },
-        include: {
-          author: { select: { id: true, name: true, username: true, avatar: true, runningLevel: true } },
-          sport: true,
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 25,
-      }),
-      prisma.event.findMany({
-        where: {
-          status: { in: ['PUBLISHED', 'UPCOMING'] },
-          startAt: { gte: new Date() },
-          ...(city ? { city: { equals: city, mode: 'insensitive' } } : {}),
-          ...(sportIds.length > 0 ? { sportId: { in: sportIds } } : {}),
-        },
-        include: {
-          sport: true,
-          organizer: { select: { id: true, name: true, username: true, avatar: true } },
-          _count: { select: { participants: { where: { status: 'CONFIRMED' } } } },
-        },
-        orderBy: { startAt: 'asc' },
-        take: 3,
-      }),
-      prisma.club.findMany({
-        where: {
-          ...(sportIds.length > 0 ? { sportId: { in: sportIds } } : {}),
-          ...(city ? { OR: [{ city: { equals: city, mode: 'insensitive' } }, { type: 'SPORT_COMMUNITY' }] } : {}),
-        },
-        include: {
-          sport: true,
-          members: { where: { userId: id }, select: { status: true } },
-          _count: { select: { members: { where: { status: 'ACTIVE' } } } },
-        },
-        orderBy: [{ type: 'desc' }, { memberCount: 'desc' }],
-        take: 2,
-      }),
+      partnersEnabled
+        ? prisma.partnerRequest.findMany({
+            where: {
+              authorId: { not: id },
+              status: 'OPEN',
+              ...(sportIds.length > 0 ? { sportId: { in: sportIds } } : {}),
+            },
+            include: {
+              author: { select: { id: true, name: true, username: true, avatar: true, runningLevel: true } },
+              sport: true,
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 25,
+          })
+        : Promise.resolve([]),
+      eventsEnabled
+        ? prisma.event.findMany({
+            where: {
+              status: { in: ['PUBLISHED', 'UPCOMING'] },
+              startAt: { gte: new Date() },
+              ...(city ? { city: { equals: city, mode: 'insensitive' } } : {}),
+              ...(sportIds.length > 0 ? { sportId: { in: sportIds } } : {}),
+            },
+            include: {
+              sport: true,
+              organizer: { select: { id: true, name: true, username: true, avatar: true } },
+              _count: { select: { participants: { where: { status: 'CONFIRMED' } } } },
+            },
+            orderBy: { startAt: 'asc' },
+            take: 3,
+          })
+        : Promise.resolve([]),
+      clubsEnabled
+        ? prisma.club.findMany({
+            where: {
+              ...(sportIds.length > 0 ? { sportId: { in: sportIds } } : {}),
+              ...(city ? { OR: [{ city: { equals: city, mode: 'insensitive' } }, { type: 'SPORT_COMMUNITY' }] } : {}),
+            },
+            include: {
+              sport: true,
+              members: { where: { userId: id }, select: { status: true } },
+              _count: { select: { members: { where: { status: 'ACTIVE' } } } },
+            },
+            orderBy: [{ type: 'desc' }, { memberCount: 'desc' }],
+            take: 2,
+          })
+        : Promise.resolve([]),
     ]);
 
     const partners = candidatePartners

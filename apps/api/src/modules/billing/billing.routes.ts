@@ -9,6 +9,7 @@ import {
   fetchRevenueCatEntitlement,
   getUserEntitlement,
 } from '../../lib/entitlements';
+import { requireFeature } from '../../lib/featureFlags';
 
 function mapStoreProvider(store?: string) {
   const upper = (store || '').toUpperCase();
@@ -19,14 +20,14 @@ function mapStoreProvider(store?: string) {
 
 export async function billingRoutes(app: FastifyInstance) {
   // ─── Current User Subscription & Entitlements ───────────
-  app.get('/status', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/status', { preHandler: [app.authenticate, requireFeature('premium')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const status = await getUserEntitlement(prisma, userId);
     return reply.send({ success: true, data: status });
   });
 
   // ─── Sync Live Entitlement via RevenueCat REST API ──────
-  app.post('/sync-entitlement', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.post('/sync-entitlement', { preHandler: [app.authenticate, requireFeature('premium')] }, async (request, reply) => {
     const { id: userId } = request.user as { id: string };
     const body = syncEntitlementSchema.parse(request.body || {});
     const lookupId = body.revenueCatAppUserId || userId;

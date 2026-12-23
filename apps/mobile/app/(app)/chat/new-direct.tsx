@@ -10,7 +10,7 @@ import {
   Alert,
   Image,
 } from 'react-native';
-import { KeyboardAvoidingView, KeyboardToolbar } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
@@ -116,7 +116,6 @@ export default function NewDirectChatScreen() {
           )}
         </View>
       </KeyboardAvoidingView>
-      <KeyboardToolbar doneText="Done" />
     </SafeAreaView>
   );
 }

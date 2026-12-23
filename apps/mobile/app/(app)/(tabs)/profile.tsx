@@ -12,6 +12,9 @@ import { Button } from '../../../src/components/common/Button';
 import { resolveMediaUrl } from '../../../src/services/post.service';
 import { pointsService } from '../../../src/services/points.service';
 import { chatService } from '../../../src/services/chat.service';
+import { sportService } from '../../../src/services/sport.service';
+import { clubService } from '../../../src/services/club.service';
+import { FeatureGate, useFeature } from '../../../src/components/common/FeatureGate';
 import { Alert } from 'react-native';
 import { useState } from 'react';
 import type { UserProfile } from '@sportup/shared';
@@ -35,6 +38,9 @@ export default function ProfileScreen() {
   const { user } = useAuthStore();
   const router = useRouter();
   const [modalType, setModalType] = useState<'followers' | 'following' | null>(null);
+  const pointsEnabled = useFeature('points');
+  const chatEnabled = useFeature('chat');
+  const clubsEnabled = useFeature('clubs');
 
   const { data: profile, isLoading, refetch } = useQuery({
     queryKey: ['profile', 'me'],
@@ -59,9 +65,44 @@ export default function ProfileScreen() {
   const { data: myPoints } = useQuery({
     queryKey: ['my-points', 'all'],
     queryFn: () => pointsService.getMyPoints(),
+    enabled: pointsEnabled,
+  });
+
+  const { data: allSports = [] } = useQuery({
+    queryKey: ['sports'],
+    queryFn: () => sportService.getSports(),
+    staleTime: 5 * 60_000,
+  });
+
+  const { data: myClubsData } = useQuery({
+    queryKey: ['clubs', 'me'],
+    queryFn: () => clubService.getMyClubs(),
+    enabled: clubsEnabled,
+    staleTime: 60_000,
   });
 
   const displayProfile = profile || user;
+
+  const preferredSportChips = ((displayProfile as any)?.preferredSports || [])
+    .map((idOrName: string) =>
+      allSports.find((s) => s.id === idOrName || s.name === idOrName)
+    )
+    .filter(Boolean) as typeof allSports;
+
+  const handleOpenSportCommunity = (sport: (typeof allSports)[number]) => {
+    if (!clubsEnabled) {
+      router.push('/(app)/profile/edit' as any);
+      return;
+    }
+    const matchingCommunity = (myClubsData?.clubs || []).find(
+      (c) => c.type === 'SPORT_COMMUNITY' && c.sportId === sport.id
+    );
+    if (matchingCommunity) {
+      router.push(`/(app)/club/${matchingCommunity.id}` as any);
+    } else {
+      router.push('/(app)/club' as any);
+    }
+  };
   const rank = (profile as any)?.rank ?? {
     score: (displayProfile as any)?.rankScore ?? 0,
     nextLevel: null,
@@ -83,7 +124,7 @@ export default function ProfileScreen() {
         refreshControl={
           <RefreshControl
             refreshing={isLoading}
-            onRefresh={refetch}
+            onRefresh={() => { void refetch(); }}
             tintColor={theme.colors.primary}
             colors={[theme.colors.primary]}
           />
@@ -147,29 +188,66 @@ export default function ProfileScreen() {
             <Text style={styles.bio}>{displayProfile?.bio}</Text>
           )}
 
+          {/* ── Preferred Sports Chips (tap to open sport community) ── */}
+          <View style={styles.prefSportsRow}>
+            {preferredSportChips.length > 0 ? (
+              preferredSportChips.map((sport) => (
+                <TouchableOpacity
+                  key={sport.id}
+                  style={[
+                    styles.prefSportChip,
+                    { borderColor: (sport.color || theme.colors.primary) + '55' },
+                  ]}
+                  onPress={() => handleOpenSportCommunity(sport)}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons
+                    name="fitness-outline"
+                    size={12}
+                    color={sport.color || theme.colors.primary}
+                  />
+                  <Text style={styles.prefSportChipText}>{sport.label}</Text>
+                </TouchableOpacity>
+              ))
+            ) : (
+              <TouchableOpacity
+                style={styles.prefSportChip}
+                onPress={() => router.push('/(app)/profile/edit' as any)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="add-outline" size={13} color={theme.colors.primary} />
+                <Text style={[styles.prefSportChipText, { color: theme.colors.primary }]}>
+                  Add your sports
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
           {/* ── Per-sport points card linking to Points & Rules ── */}
-          <TouchableOpacity
-            style={styles.rankCard}
-            onPress={() => router.push('/(app)/points' as any)}
-            activeOpacity={0.85}
-          >
-            <View style={styles.rankHeader}>
-              <View style={styles.rankScoreRow}>
-                <Ionicons name="medal-outline" size={18} color={theme.colors.tertiary} />
-                <Text style={styles.rankScore}>{myPoints?.totalPoints ?? rank.score} pts</Text>
+          <FeatureGate feature="points">
+            <TouchableOpacity
+              style={styles.rankCard}
+              onPress={() => router.push('/(app)/points' as any)}
+              activeOpacity={0.85}
+            >
+              <View style={styles.rankHeader}>
+                <View style={styles.rankScoreRow}>
+                  <Ionicons name="medal-outline" size={18} color={theme.colors.tertiary} />
+                  <Text style={styles.rankScore}>{myPoints?.totalPoints ?? rank.score} pts</Text>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <Text style={styles.rankNext}>View Breakdown</Text>
+                  <Ionicons name="chevron-forward" size={14} color={theme.colors.secondary} />
+                </View>
               </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Text style={styles.rankNext}>View Breakdown</Text>
-                <Ionicons name="chevron-forward" size={14} color={theme.colors.secondary} />
+              <View style={styles.progressBarTrack}>
+                <View style={[styles.progressBarFill, { width: `${rankProgress * 100}%` }]} />
               </View>
-            </View>
-            <View style={styles.progressBarTrack}>
-              <View style={[styles.progressBarFill, { width: `${rankProgress * 100}%` }]} />
-            </View>
-            <Text style={styles.rankHint}>
-              Earned per sport from verified sessions &amp; events · Tap to see points by sport &amp; rules
-            </Text>
-          </TouchableOpacity>
+              <Text style={styles.rankHint}>
+                Earned per sport from verified sessions &amp; events · Tap to see points by sport &amp; rules
+              </Text>
+            </TouchableOpacity>
+          </FeatureGate>
 
           {/* ── Social counts ── */}
           <View style={styles.socialRow}>
@@ -214,91 +292,115 @@ export default function ProfileScreen() {
         <View style={styles.actions}>
           <TouchableOpacity
             style={styles.actionRowBtn}
-            onPress={() => {
-              if (!user?.id) return;
-              const links = buildInviteLinks({ type: 'run', id: user.id, label: user.name });
-              Share.share({ message: links.shareMessage, url: links.deepLink });
-            }}
+            onPress={() => router.push('/(app)/run/history' as any)}
             activeOpacity={0.85}
           >
             <View style={styles.actionRowLeft}>
-              <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(255, 90, 54, 0.15)' }]}>
-                <Ionicons name="share-social-outline" size={20} color={theme.colors.primary} />
+              <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(255,107,53,0.18)' }]}>
+                <Ionicons name="time-outline" size={20} color={theme.colors.primary} />
               </View>
-              <Text style={styles.actionRowText}>Invite Friends (Run with me)</Text>
+              <Text style={styles.actionRowText}>My activities</Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.actionRowBtn}
-            onPress={() => router.push('/(app)/(tabs)/analytics')}
-            activeOpacity={0.85}
-          >
-            <View style={styles.actionRowLeft}>
-              <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(255,107,53,0.15)' }]}>
-                <Ionicons name="stats-chart-outline" size={20} color={theme.colors.primary} />
+          <FeatureGate feature="inviteLinks">
+            <TouchableOpacity
+              style={styles.actionRowBtn}
+              onPress={() => {
+                if (!user?.id) return;
+                const links = buildInviteLinks({ type: 'run', id: user.id, label: user.name });
+                Share.share({ message: links.shareMessage, url: links.deepLink });
+              }}
+              activeOpacity={0.85}
+            >
+              <View style={styles.actionRowLeft}>
+                <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(255, 90, 54, 0.15)' }]}>
+                  <Ionicons name="share-social-outline" size={20} color={theme.colors.primary} />
+                </View>
+                <Text style={styles.actionRowText}>Invite Friends</Text>
               </View>
-              <Text style={styles.actionRowText}>Performance Analytics</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
-          </TouchableOpacity>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+          </FeatureGate>
 
-          <TouchableOpacity
-            style={styles.actionRowBtn}
-            onPress={() => router.push('/(app)/profile/personal-records')}
-            activeOpacity={0.85}
-          >
-            <View style={styles.actionRowLeft}>
-              <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(254,215,102,0.15)' }]}>
-                <Ionicons name="ribbon-outline" size={20} color={theme.colors.tertiary} />
+          <FeatureGate feature="analytics">
+            <TouchableOpacity
+              style={styles.actionRowBtn}
+              onPress={() => router.push('/(app)/(tabs)/analytics')}
+              activeOpacity={0.85}
+            >
+              <View style={styles.actionRowLeft}>
+                <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(255,107,53,0.15)' }]}>
+                  <Ionicons name="stats-chart-outline" size={20} color={theme.colors.primary} />
+                </View>
+                <Text style={styles.actionRowText}>Performance Analytics</Text>
               </View>
-              <Text style={styles.actionRowText}>Personal Records (PRs)</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
-          </TouchableOpacity>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+          </FeatureGate>
 
-          <TouchableOpacity
-            style={styles.actionRowBtn}
-            onPress={() => router.push('/(app)/profile/goals')}
-            activeOpacity={0.85}
-          >
-            <View style={styles.actionRowLeft}>
-              <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(42,183,202,0.15)' }]}>
-                <Ionicons name="flag-outline" size={20} color={theme.colors.secondary} />
+          <FeatureGate feature="goals">
+            <TouchableOpacity
+              style={styles.actionRowBtn}
+              onPress={() => router.push('/(app)/profile/personal-records')}
+              activeOpacity={0.85}
+            >
+              <View style={styles.actionRowLeft}>
+                <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(254,215,102,0.15)' }]}>
+                  <Ionicons name="ribbon-outline" size={20} color={theme.colors.tertiary} />
+                </View>
+                <Text style={styles.actionRowText}>Personal Records (PRs)</Text>
               </View>
-              <Text style={styles.actionRowText}>Training Goals</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
-          </TouchableOpacity>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.actionRowBtn}
-            onPress={() => router.push('/(app)/club')}
-            activeOpacity={0.85}
-          >
-            <View style={styles.actionRowLeft}>
-              <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(255,107,53,0.15)' }]}>
-                <Ionicons name="people-outline" size={20} color={theme.colors.primary} />
+            <TouchableOpacity
+              style={styles.actionRowBtn}
+              onPress={() => router.push('/(app)/profile/goals')}
+              activeOpacity={0.85}
+            >
+              <View style={styles.actionRowLeft}>
+                <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(42,183,202,0.15)' }]}>
+                  <Ionicons name="flag-outline" size={20} color={theme.colors.secondary} />
+                </View>
+                <Text style={styles.actionRowText}>Training Goals</Text>
               </View>
-              <Text style={styles.actionRowText}>Running Clubs</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
-          </TouchableOpacity>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+          </FeatureGate>
 
-          <TouchableOpacity
-            style={styles.actionRowBtn}
-            onPress={() => router.push('/(app)/challenges')}
-            activeOpacity={0.85}
-          >
-            <View style={styles.actionRowLeft}>
-              <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(254,215,102,0.15)' }]}>
-                <Ionicons name="medal-outline" size={20} color={theme.colors.tertiary} />
+          <FeatureGate feature="clubs">
+            <TouchableOpacity
+              style={styles.actionRowBtn}
+              onPress={() => router.push('/(app)/club')}
+              activeOpacity={0.85}
+            >
+              <View style={styles.actionRowLeft}>
+                <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(255,107,53,0.15)' }]}>
+                  <Ionicons name="people-outline" size={20} color={theme.colors.primary} />
+                </View>
+                <Text style={styles.actionRowText}>Clubs</Text>
               </View>
-              <Text style={styles.actionRowText}>Challenges & Badges</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
-          </TouchableOpacity>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+          </FeatureGate>
+
+          <FeatureGate feature="challenges">
+            <TouchableOpacity
+              style={styles.actionRowBtn}
+              onPress={() => router.push('/(app)/challenges')}
+              activeOpacity={0.85}
+            >
+              <View style={styles.actionRowLeft}>
+                <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(254,215,102,0.15)' }]}>
+                  <Ionicons name="medal-outline" size={20} color={theme.colors.tertiary} />
+                </View>
+                <Text style={styles.actionRowText}>Challenges & Badges</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+          </FeatureGate>
 
           <TouchableOpacity
             style={styles.actionRowBtn}
@@ -314,33 +416,37 @@ export default function ProfileScreen() {
             <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.actionRowBtn}
-            onPress={() => router.push('/(app)/(tabs)/leaderboard')}
-            activeOpacity={0.85}
-          >
-            <View style={styles.actionRowLeft}>
-              <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(254,215,102,0.15)' }]}>
-                <Ionicons name="trophy-outline" size={20} color={theme.colors.tertiary} />
+          <FeatureGate feature="leaderboard">
+            <TouchableOpacity
+              style={styles.actionRowBtn}
+              onPress={() => router.push('/(app)/(tabs)/leaderboard')}
+              activeOpacity={0.85}
+            >
+              <View style={styles.actionRowLeft}>
+                <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(254,215,102,0.15)' }]}>
+                  <Ionicons name="trophy-outline" size={20} color={theme.colors.tertiary} />
+                </View>
+                <Text style={styles.actionRowText}>View Leaderboard</Text>
               </View>
-              <Text style={styles.actionRowText}>View Leaderboard</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
-          </TouchableOpacity>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+          </FeatureGate>
 
-          <TouchableOpacity
-            style={styles.actionRowBtn}
-            onPress={() => router.push('/(app)/(tabs)/events')}
-            activeOpacity={0.85}
-          >
-            <View style={styles.actionRowLeft}>
-              <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(42,183,202,0.15)' }]}>
-                <Ionicons name="footsteps-outline" size={20} color={theme.colors.secondary} />
+          <FeatureGate feature="events">
+            <TouchableOpacity
+              style={styles.actionRowBtn}
+              onPress={() => router.push('/(app)/(tabs)/events')}
+              activeOpacity={0.85}
+            >
+              <View style={styles.actionRowLeft}>
+                <View style={[styles.actionIconWrap, { backgroundColor: 'rgba(42,183,202,0.15)' }]}>
+                  <Ionicons name="footsteps-outline" size={20} color={theme.colors.secondary} />
+                </View>
+                <Text style={styles.actionRowText}>My events</Text>
               </View>
-              <Text style={styles.actionRowText}>My Runs</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
-          </TouchableOpacity>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+            </TouchableOpacity>
+          </FeatureGate>
 
           <TouchableOpacity
             style={[styles.actionRowBtn, styles.logoutBtn]}
@@ -416,7 +522,7 @@ export default function ProfileScreen() {
                       <Text style={styles.userName}>{item.name}</Text>
                       <Text style={styles.userHandle}>@{item.username}</Text>
                     </View>
-                    {item.id !== user?.id && (
+                    {chatEnabled && item.id !== user?.id && (
                       <TouchableOpacity
                         style={{
                           paddingHorizontal: 10,
@@ -565,8 +671,32 @@ const styles = StyleSheet.create({
     fontSize: theme.typography.size.sm,
     color: theme.colors.textSecondary,
     textAlign: 'center',
-    marginBottom: theme.spacing.md,
+    marginBottom: theme.spacing.sm,
     lineHeight: 20,
+  },
+  prefSportsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 6,
+    marginBottom: theme.spacing.md,
+    paddingHorizontal: 8,
+  },
+  prefSportChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 9999,
+    backgroundColor: theme.colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  prefSportChipText: {
+    fontSize: 11,
+    fontFamily: theme.typography.fontFamily.semiBold,
+    color: theme.colors.text,
   },
   rankCard: {
     alignSelf: 'stretch',

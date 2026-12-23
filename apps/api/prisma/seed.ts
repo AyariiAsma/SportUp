@@ -3,6 +3,7 @@ import { POST_CATEGORY_SPORTS } from '@sportup/shared';
 import { ensureDemoClubsSeeded } from '../src/lib/demoClubsSeed';
 import { ensureAllSportCommunitiesSeeded } from '../src/lib/sportCommunitySync';
 import { ensureStarterChallengesSeeded } from '../src/lib/retentionSeed';
+import { ensureFeatureFlagsSeeded } from '../src/lib/featureFlagsSeed';
 
 const prisma = new PrismaClient();
 
@@ -49,6 +50,9 @@ async function main() {
 
   const seededChallenges = await ensureStarterChallengesSeeded(prisma);
   console.log(`  🏆 Starter challenges checked/seeded (created=${seededChallenges})`);
+
+  const seededFlags = await ensureFeatureFlagsSeeded(prisma);
+  console.log(`  🚩 Feature flags checked/seeded (created=${seededFlags})`);
   console.log('✨ Seeding complete!');
 }
 

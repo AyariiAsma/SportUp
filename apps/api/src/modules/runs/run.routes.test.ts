@@ -5,15 +5,19 @@ import { buildServer } from '../../server';
 import { prisma } from '../../prisma/client';
 import { SportActivityType, ActivityVisibility } from '@sportup/shared';
 import crypto from 'node:crypto';
+import { enableTestFeatures } from '../../lib/testFeatureHelper';
+import { deleteUserAndRelatedData } from '../../lib/userDeletion';
 
 describe('Run & Activity Tracking API Routes', () => {
   let app: FastifyInstance;
   let authToken: string;
   let testUserId: string;
+  let restoreFeatures: (() => Promise<void>) | null = null;
   const testEmail = `runner_${Date.now()}@test.sportup.app`;
 
   before(async () => {
     process.env.NODE_ENV = 'test';
+    restoreFeatures = await enableTestFeatures(['stravaImport']);
     app = await buildServer();
     await app.ready();
 
@@ -34,8 +38,11 @@ describe('Run & Activity Tracking API Routes', () => {
 
   after(async () => {
     // Clean up test data
-    await prisma.runSession.deleteMany({ where: { userId: testUserId } });
-    await prisma.user.delete({ where: { id: testUserId } });
+    await restoreFeatures?.();
+    await prisma.$transaction(async (tx) => {
+      const exists = await tx.user.findUnique({ where: { id: testUserId }, select: { id: true } });
+      if (exists) await deleteUserAndRelatedData(tx, testUserId);
+    });
     await app.close();
     await prisma.$disconnect();
     setTimeout(() => process.exit(0), 100);

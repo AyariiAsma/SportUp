@@ -9,9 +9,11 @@ import { prisma } from '../../prisma/client';
 import { ensureAllSportsSeeded } from '../../lib/sportResolver';
 import { deleteUserAndRelatedData } from '../../lib/userDeletion';
 import { pointsService } from '../points/points.service';
+import { enableTestFeatures } from '../../lib/testFeatureHelper';
 
 describe('Phase 5 Optional Premium: Free Safety/Basics, RevenueCat Webhooks, Route Builder, Extended History & Points Idempotency', () => {
   let app: FastifyInstance;
+  let restoreFeatures: (() => Promise<void>) | null = null;
   const userIds: string[] = [];
   const prevWebhookSecret = process.env.REVENUECAT_WEBHOOK_SECRET;
 
@@ -36,12 +38,14 @@ describe('Phase 5 Optional Premium: Free Safety/Basics, RevenueCat Webhooks, Rou
   before(async () => {
     process.env.NODE_ENV = 'test';
     process.env.REVENUECAT_WEBHOOK_SECRET = 'test_rc_webhook_secret';
+    restoreFeatures = await enableTestFeatures(['premium', 'analytics', 'routeBuilder']);
     app = await buildServer();
     await app.ready();
     await ensureAllSportsSeeded(prisma);
   });
 
   after(async () => {
+    await restoreFeatures?.();
     process.env.REVENUECAT_WEBHOOK_SECRET = prevWebhookSecret;
     await prisma.$transaction(async (tx) => {
       for (const id of userIds) {

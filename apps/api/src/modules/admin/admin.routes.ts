@@ -31,12 +31,22 @@ import {
   adminUpdateUserRoleSchema,
   adminUserListQuerySchema,
   adminVoidPointsSchema,
+  applyFeaturePresetSchema,
   calculateActivityPoints,
+  FEATURE_MAP,
+  FEATURE_PRESETS,
+  FEATURE_REGISTRY,
+  FeatureFlagState,
+  FeatureKey,
+  getDependentFeatures,
+  isFeatureEnabled,
   normalizeSportScoringId,
+  updateFeatureFlagSchema,
   updateFeedbackStatusSchema,
 } from '@sportup/shared';
 import { prisma } from '../../prisma/client';
 import { requireAdmin, writeAuditLog } from '../../lib/requireAdmin';
+import { invalidateFeatureFlagsCache } from '../../lib/featureFlags';
 import { getMailDiagnosticStatus, sendPasswordResetEmail } from '../../lib/mailer';
 import { ensureOfficialSportCommunity } from '../../lib/sportCommunitySync';
 import {
@@ -1646,5 +1656,312 @@ export async function adminRoutes(app: FastifyInstance) {
     });
 
     return reply.send({ success: true, data: updated });
+  });
+
+  // ─── Feature Flags Management ────────────────────────────
+
+  app.get('/features', async (_request, reply) => {
+    const [
+      rows,
+      clubsCount,
+      eventsCount,
+      postsCount,
+      challengesCount,
+      partnersCount,
+      goalsCount,
+      feedbackCount,
+      routesCount,
+      kudosCount,
+      conversationsCount,
+      premiumCount,
+    ] = await Promise.all([
+      prisma.featureFlag.findMany({ orderBy: { key: 'asc' } }),
+      prisma.club.count(),
+      prisma.event.count(),
+      prisma.post.count(),
+      prisma.challenge.count(),
+      prisma.partnerRequest.count(),
+      prisma.athleteGoal.count(),
+      prisma.appFeedback.count(),
+      prisma.customRoute.count(),
+      prisma.activityKudos.count(),
+      prisma.conversation.count(),
+      prisma.userSubscription.count({ where: { tier: 'PREMIUM' } }),
+    ]);
+
+    const rowMap = new Map(rows.map((r) => [r.key, r]));
+    const flagInputMap: Record<string, FeatureFlagState> = {};
+    for (const row of rows) {
+      flagInputMap[row.key] = {
+        key: row.key,
+        enabled: row.enabled,
+        rolloutPercent: row.rolloutPercent,
+        allowUserIds: row.allowUserIds ?? [],
+        denyUserIds: row.denyUserIds ?? [],
+        updatedBy: row.updatedBy,
+        updatedAt: row.updatedAt,
+        note: row.note,
+      };
+    }
+
+    const usageByKey: Partial<Record<FeatureKey, number>> = {
+      clubs: clubsCount,
+      events: eventsCount,
+      feed: postsCount,
+      challenges: challengesCount,
+      partners: partnersCount,
+      goals: goalsCount,
+      feedbackInbox: feedbackCount,
+      routeBuilder: routesCount,
+      kudos: kudosCount,
+      chat: conversationsCount,
+      premium: premiumCount,
+    };
+
+    const data = FEATURE_REGISTRY.map((def) => {
+      const row = rowMap.get(def.key);
+      const { hardDependents, softDependents } = getDependentFeatures(def.key);
+      return {
+        ...def,
+        enabled: row ? row.enabled : def.defaultEnabled,
+        rolloutPercent: row ? row.rolloutPercent : 100,
+        allowUserIds: row ? row.allowUserIds : [],
+        denyUserIds: row ? row.denyUserIds : [],
+        updatedBy: row?.updatedBy ?? null,
+        updatedAt: row?.updatedAt ?? null,
+        note: row?.note ?? null,
+        resolvedDefault: isFeatureEnabled(def.key, flagInputMap, null),
+        hardDependents,
+        softDependents,
+        usageCount: usageByKey[def.key] ?? null,
+      };
+    });
+
+    return reply.send({ success: true, data, presets: FEATURE_PRESETS });
+  });
+
+  app.patch<{ Params: { key: string } }>('/features/:key', async (request, reply) => {
+    const admin = request.adminUser;
+    const { key } = request.params;
+    const def = FEATURE_MAP[key as FeatureKey];
+    if (!def) {
+      return reply.status(404).send({ success: false, message: `Unknown feature flag: ${key}` });
+    }
+
+    const body = updateFeatureFlagSchema.parse(request.body);
+
+    if (def.lockedOn) {
+      const tryingToDisable =
+        body.enabled === false ||
+        (body.rolloutPercent !== undefined && body.rolloutPercent < 100) ||
+        (body.denyUserIds !== undefined && body.denyUserIds.length > 0);
+      if (tryingToDisable) {
+        return reply.status(400).send({
+          success: false,
+          code: 'LOCKED_FEATURE',
+          message: `Feature "${def.key}" is locked on for core auth/safety and cannot be disabled`,
+        });
+      }
+    }
+
+    const existing = await prisma.featureFlag.findUnique({ where: { key: def.key } });
+    const beforeState = existing
+      ? {
+          enabled: existing.enabled,
+          rolloutPercent: existing.rolloutPercent,
+          allowUserIds: existing.allowUserIds,
+          denyUserIds: existing.denyUserIds,
+          note: existing.note,
+        }
+      : {
+          enabled: def.defaultEnabled,
+          rolloutPercent: 100,
+          allowUserIds: [],
+          denyUserIds: [],
+          note: null,
+        };
+
+    const nextEnabled = def.lockedOn ? true : (body.enabled ?? beforeState.enabled);
+    const nextRollout = def.lockedOn ? 100 : (body.rolloutPercent ?? beforeState.rolloutPercent);
+    const nextAllow = body.allowUserIds ?? beforeState.allowUserIds;
+    const nextDeny = def.lockedOn ? [] : (body.denyUserIds ?? beforeState.denyUserIds);
+    const nextNote = body.note !== undefined ? body.note : beforeState.note;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.featureFlag.upsert({
+        where: { key: def.key },
+        create: {
+          key: def.key,
+          enabled: nextEnabled,
+          rolloutPercent: nextRollout,
+          allowUserIds: nextAllow,
+          denyUserIds: nextDeny,
+          updatedBy: admin.id,
+          note: nextNote,
+        },
+        update: {
+          enabled: nextEnabled,
+          rolloutPercent: nextRollout,
+          allowUserIds: nextAllow,
+          denyUserIds: nextDeny,
+          updatedBy: admin.id,
+          note: nextNote,
+        },
+      });
+
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'UPDATE_FEATURE_FLAG',
+          targetType: 'FEATURE_FLAG',
+          targetId: def.key,
+          before: beforeState,
+          after: {
+            enabled: row.enabled,
+            rolloutPercent: row.rolloutPercent,
+            allowUserIds: row.allowUserIds,
+            denyUserIds: row.denyUserIds,
+            note: row.note,
+          },
+        },
+        tx
+      );
+
+      return row;
+    });
+
+    invalidateFeatureFlagsCache();
+
+    const { hardDependents, softDependents } = getDependentFeatures(def.key);
+    const isTurningOff = !updated.enabled || updated.rolloutPercent === 0;
+
+    return reply.send({
+      success: true,
+      data: updated,
+      warnings:
+        isTurningOff && (hardDependents.length > 0 || softDependents.length > 0)
+          ? {
+              hardDependents,
+              softDependents,
+              message:
+                hardDependents.length > 0
+                  ? `Disabling "${def.key}" also disables hard dependents: ${hardDependents.join(', ')}`
+                  : `Disabling "${def.key}" hides sub-sections in soft dependents: ${softDependents.join(', ')}`,
+            }
+          : null,
+    });
+  });
+
+  app.post('/features/preset', async (request, reply) => {
+    const admin = request.adminUser;
+    const body = applyFeaturePresetSchema.parse(request.body);
+    const presetMap = FEATURE_PRESETS[body.preset];
+
+    const existingRows = await prisma.featureFlag.findMany({ orderBy: { key: 'asc' } });
+    const beforeSummary = Object.fromEntries(existingRows.map((r) => [r.key, r.enabled]));
+
+    const updatedRows = await prisma.$transaction(async (tx) => {
+      const results = [];
+      for (const def of FEATURE_REGISTRY) {
+        const nextEnabled = def.lockedOn ? true : Boolean(presetMap[def.key]);
+        const row = await tx.featureFlag.upsert({
+          where: { key: def.key },
+          create: {
+            key: def.key,
+            enabled: nextEnabled,
+            rolloutPercent: 100,
+            allowUserIds: [],
+            denyUserIds: [],
+            updatedBy: admin.id,
+            note: body.note ?? `Preset: ${body.preset}`,
+          },
+          update: {
+            enabled: nextEnabled,
+            rolloutPercent: 100,
+            updatedBy: admin.id,
+            ...(body.note !== undefined ? { note: body.note } : {}),
+          },
+        });
+        results.push(row);
+      }
+
+      const afterSummary = Object.fromEntries(results.map((r) => [r.key, r.enabled]));
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'APPLY_FEATURE_PRESET',
+          targetType: 'FEATURE_FLAG',
+          targetId: body.preset,
+          before: beforeSummary,
+          after: afterSummary,
+        },
+        tx
+      );
+
+      return results;
+    });
+
+    invalidateFeatureFlagsCache();
+
+    return reply.send({
+      success: true,
+      preset: body.preset,
+      data: updatedRows,
+    });
+  });
+
+  app.post('/features/reset', async (request, reply) => {
+    const admin = request.adminUser;
+    const existingRows = await prisma.featureFlag.findMany({ orderBy: { key: 'asc' } });
+    const beforeSummary = Object.fromEntries(existingRows.map((r) => [r.key, r.enabled]));
+
+    const resetRows = await prisma.$transaction(async (tx) => {
+      const results = [];
+      for (const def of FEATURE_REGISTRY) {
+        const row = await tx.featureFlag.upsert({
+          where: { key: def.key },
+          create: {
+            key: def.key,
+            enabled: def.defaultEnabled,
+            rolloutPercent: 100,
+            allowUserIds: [],
+            denyUserIds: [],
+            updatedBy: admin.id,
+            note: null,
+          },
+          update: {
+            enabled: def.defaultEnabled,
+            rolloutPercent: 100,
+            allowUserIds: [],
+            denyUserIds: [],
+            updatedBy: admin.id,
+            note: null,
+          },
+        });
+        results.push(row);
+      }
+
+      const afterSummary = Object.fromEntries(results.map((r) => [r.key, r.enabled]));
+      await writeAuditLog(
+        {
+          adminId: admin.id,
+          action: 'RESET_FEATURE_FLAGS',
+          targetType: 'FEATURE_FLAG',
+          targetId: 'ALL',
+          before: beforeSummary,
+          after: afterSummary,
+        },
+        tx
+      );
+
+      return results;
+    });
+
+    invalidateFeatureFlagsCache();
+
+    return reply.send({
+      success: true,
+      data: resetRows,
+    });
   });
 }

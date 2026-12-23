@@ -11,8 +11,9 @@
   "nav": {
     "home": "Home",
     "explore": "Explore",
+    "events": "Events",
     "feed": "Feed",
-    "runs": "My Runs",
+    "runs": "My events",
     "ranking": "Ranking",
     "profile": "Profile"
   },
@@ -43,7 +44,7 @@
     "giveKudos": "Give Kudos",
     "comments": "Comments",
     "share": "Share Run",
-    "clubs": "Running Clubs",
+    "clubs": "Clubs",
     "challenges": "Challenges"
   },
   "settings": {

@@ -4,7 +4,7 @@ import {
   Platform
 } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
-import { KeyboardAvoidingView, KeyboardToolbar } from 'react-native-keyboard-controller';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { mediaService } from '../../../src/services/media.service';
@@ -695,7 +695,6 @@ export default function FeedScreen() {
           <Ionicons name="add" size={28} color="#fff" />
         </TouchableOpacity>
       </KeyboardAvoidingView>
-      <KeyboardToolbar doneText="Done" />
     </SafeAreaView>
   );
 }

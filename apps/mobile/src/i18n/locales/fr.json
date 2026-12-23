@@ -11,8 +11,9 @@
   "nav": {
     "home": "Accueil",
     "explore": "Explorer",
+    "events": "Événements",
     "feed": "Fil d'actualité",
-    "runs": "Mes Sorties",
+    "runs": "Mes événements",
     "ranking": "Classement",
     "profile": "Profil"
   },
@@ -43,7 +44,7 @@
     "giveKudos": "Donner un kudos",
     "comments": "Commentaires",
     "share": "Partager la course",
-    "clubs": "Clubs de course",
+    "clubs": "Clubs",
     "challenges": "Défis"
   },
   "settings": {

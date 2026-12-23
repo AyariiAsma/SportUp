@@ -334,6 +334,17 @@ export default function ClubDetailScreen() {
                   {club.sport?.label || club.sportType} · {club.city || club.region || 'Tunisia'} ·{' '}
                   {club.memberCount ?? club.membersCount} members · {club.privacy}
                 </Text>
+                {!club.restricted && (
+                  <TouchableOpacity
+                    onPress={() => router.push(`/(app)/club/members?id=${club.id}` as any)}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}
+                  >
+                    <Text style={{ color: theme.colors.primary, fontSize: 12, fontWeight: '700' }}>
+                      See all members
+                    </Text>
+                    <Ionicons name="chevron-forward" size={14} color={theme.colors.primary} />
+                  </TouchableOpacity>
+                )}
               </View>
             </View>
             {club.description ? <Text style={styles.heroDesc}>{club.description}</Text> : null}

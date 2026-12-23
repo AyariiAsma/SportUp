@@ -1,5 +1,6 @@
 import { prisma } from '../prisma/client';
 import { isWithinQuietHours, sendExpoPushBatch } from './push';
+import { isFeatureEnabledForUser } from './featureFlags';
 
 export type FollowActivityType =
   | 'NEW_FOLLOWER_POST'
@@ -29,6 +30,21 @@ export function enqueueFollowerNotifications(input: FollowerFanoutInput): void {
 }
 
 async function runFollowerFanout(input: FollowerFanoutInput): Promise<void> {
+  if (!(await isFeatureEnabledForUser('notifications', input.actorId))) {
+    return;
+  }
+  const sourceFeature =
+    input.type === 'NEW_FOLLOWER_POST'
+      ? 'feed'
+      : input.type === 'NEW_FOLLOWER_EVENT'
+        ? 'events'
+        : input.type === 'NEW_FOLLOWER_PARTNER'
+          ? 'partners'
+          : null;
+  if (sourceFeature && !(await isFeatureEnabledForUser(sourceFeature, input.actorId))) {
+    return;
+  }
+
   const followers = await prisma.follow.findMany({
     where: { followingId: input.actorId },
     select: {

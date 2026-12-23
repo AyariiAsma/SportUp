@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { pointsService } from './points.service';
 import { SPORT_SCORING_CONFIG, leaderboardQuerySchema } from '@sportup/shared';
+import { requireFeature } from '../../lib/featureFlags';
 
 const historyQuerySchema = z.object({
   sportId: z.string().optional(),
@@ -18,8 +19,8 @@ export async function pointsRoutes(app: FastifyInstance) {
     return reply.send({ success: true, data });
   };
 
-  app.get('/me', { onRequest: [app.authenticate] }, getMePoints);
-  app.get('/me/points', { onRequest: [app.authenticate] }, getMePoints);
+  app.get('/me', { onRequest: [app.authenticate], preHandler: [requireFeature('points')] }, getMePoints);
+  app.get('/me/points', { onRequest: [app.authenticate], preHandler: [requireFeature('points')] }, getMePoints);
 
   // ─── GET /me/points/history or /points/history ──────────────
   const getPointsHistory = async (request: any, reply: any) => {
@@ -29,11 +30,11 @@ export async function pointsRoutes(app: FastifyInstance) {
     return reply.send({ success: true, data: data.transactions, meta: data.meta });
   };
 
-  app.get('/history', { onRequest: [app.authenticate] }, getPointsHistory);
-  app.get('/me/points/history', { onRequest: [app.authenticate] }, getPointsHistory);
+  app.get('/history', { onRequest: [app.authenticate], preHandler: [requireFeature('points')] }, getPointsHistory);
+  app.get('/me/points/history', { onRequest: [app.authenticate], preHandler: [requireFeature('points')] }, getPointsHistory);
 
   // ─── GET /users/:userId/points (public athlete points breakdown) ───
-  app.get('/users/:userId/points', async (request, reply) => {
+  app.get('/users/:userId/points', { preHandler: [requireFeature('points')] }, async (request, reply) => {
     const { userId } = request.params as { userId: string };
     let viewerId: string | undefined;
     try {
@@ -56,7 +57,7 @@ export async function pointsRoutes(app: FastifyInstance) {
   });
 
   // ─── GET /points/rules or /rules ─────────────────────────────
-  app.get('/rules', async (_request, reply) => {
+  app.get('/rules', { preHandler: [requireFeature('points')] }, async (_request, reply) => {
     return reply.send({ success: true, data: SPORT_SCORING_CONFIG });
   });
 
@@ -67,8 +68,8 @@ export async function pointsRoutes(app: FastifyInstance) {
     return reply.send({ success: true, data });
   };
 
-  app.get('/activities/:id', getActivityPoints);
-  app.get('/activities/:id/points', getActivityPoints);
+  app.get('/activities/:id', { preHandler: [requireFeature('points')] }, getActivityPoints);
+  app.get('/activities/:id/points', { preHandler: [requireFeature('points')] }, getActivityPoints);
 
   // ─── GET /leaderboard ───────────────────────────────────────
   const getLeaderboardHandler = async (request: any, reply: any) => {
@@ -103,5 +104,5 @@ export async function pointsRoutes(app: FastifyInstance) {
     });
   };
 
-  app.get('/leaderboard', getLeaderboardHandler);
+  app.get('/leaderboard', { preHandler: [requireFeature('leaderboard')] }, getLeaderboardHandler);
 }
