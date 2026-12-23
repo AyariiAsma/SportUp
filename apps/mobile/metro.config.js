@@ -18,10 +18,7 @@ config.resolver.nodeModulesPaths = [
   path.resolve(workspaceRoot, 'node_modules'),
 ];
 
-// 3. Force Metro to resolve (sub)dependencies only from the `nodeModulesPaths`
-config.resolver.disableHierarchicalLookup = true;
-
-// 4. Enable inlineRequires to defer heavy module evaluation until actually used
+// 3. Enable inlineRequires to defer heavy module evaluation until actually used
 const defaultGetTransformOptions = config.transformer?.getTransformOptions;
 config.transformer = {
   ...config.transformer,
