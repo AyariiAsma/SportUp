@@ -7,6 +7,7 @@ import { canDispatchPushToUser, sendExpoPushBatch } from '../../lib/push';
 import { parseActivityUploadPayload } from '../../lib/zipImport';
 import { getUserEntitlement } from '../../lib/entitlements';
 import { isFeatureEnabledForUser, requireFeature } from '../../lib/featureFlags';
+import { recomputePersonalRecordsForUser } from '../../lib/personalRecords';
 import {
   canViewActivity,
   applyActivityRoutePrivacy,
@@ -194,7 +195,12 @@ export async function runRoutes(app: FastifyInstance) {
         {
           distanceKm,
           durationSec,
-          avgPaceSec: Math.round(body.avgPaceSec),
+          avgPaceSec:
+            body.avgPaceSec > 0
+              ? Math.round(body.avgPaceSec)
+              : distanceKm > 0 && durationSec > 0
+                ? Math.round(durationSec / distanceKm)
+                : 0,
           splits: body.splits,
           sportType: body.sportType,
         },
@@ -767,6 +773,12 @@ export async function runRoutes(app: FastifyInstance) {
       app.log.warn({ err }, 'Imported activity milestone badge error');
     }
 
+    try {
+      await recomputePersonalRecordsForUser(prisma, userId, sportType);
+    } catch (err) {
+      app.log.warn({ err }, 'Imported activity PR computation error');
+    }
+
     return { activity, pointsResult };
   }
 
@@ -916,6 +928,9 @@ export async function runRoutes(app: FastifyInstance) {
 
     // Void and recompute points transactions for the edited activity
     const pointsResult = await pointsService.recordActivityPoints(updated.id, undefined, { notify: false });
+    await recomputePersonalRecordsForUser(prisma, userId, updated.sportType).catch((err) => {
+      app.log.warn({ err }, 'PR recompute after edit error');
+    });
 
     return reply.send({
       success: true,
@@ -951,6 +966,7 @@ export async function runRoutes(app: FastifyInstance) {
         },
       });
       await tx.runSession.delete({ where: { id } });
+      await recomputePersonalRecordsForUser(tx, userId, existing.sportType);
     });
 
     return reply.send({ success: true, message: 'Activity deleted and points voided' });

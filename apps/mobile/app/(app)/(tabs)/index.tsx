@@ -1,6 +1,6 @@
 import { View, Text, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, ScrollView, Platform, TextInput as RNTextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { theme } from '../../../src/theme';
 import { useLocationStore } from '../../../src/stores/location.store';
@@ -10,13 +10,15 @@ import { EventCard } from '../../../src/components/events/EventCard';
 
 import { useAuthStore } from '../../../src/stores/auth.store';
 import { useFeature } from '../../../src/stores/features.store';
-import { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import MapView, { Marker, Callout } from '../../../src/components/common/MapView';
 import { SportSwitcherChips } from '../../../src/components/common/SportSwitcherChips';
+import { ListSkeleton } from '../../../src/components/common/Skeleton';
 import { Ionicons } from '@expo/vector-icons';
-import PartnersBrowseScreen from '../partners/index';
-import ClubsScreen from '../club/index';
-import FeedScreen from './feed';
+
+const PartnersBrowseScreen = React.lazy(() => import('../partners/index'));
+const ClubsScreen = React.lazy(() => import('../club/index'));
+const FeedScreen = React.lazy(() => import('./feed'));
 
 type ExploreSegment = 'events' | 'partners' | 'clubs' | 'feed';
 
@@ -35,9 +37,10 @@ const SPORT_EMOJIS: Record<string, string> = {
 
 export default function ExploreScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ segment?: string; q?: string }>();
   const { user } = useAuthStore();
   const { latitude, longitude, city } = useLocationStore();
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(params.q || '');
   const [selectedSportId, setSelectedSportId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
   const [isGlobal, setIsGlobal] = useState(false);
@@ -56,7 +59,21 @@ export default function ExploreScreen() {
     return list;
   }, [eventsEnabled, partnersEnabled, clubsEnabled, feedEnabled]);
 
-  const [activeSegment, setActiveSegment] = useState<ExploreSegment>('events');
+  const [activeSegment, setActiveSegment] = useState<ExploreSegment>(
+    (params.segment as ExploreSegment) || 'events'
+  );
+
+  useEffect(() => {
+    if (params.segment && segments.some((s) => s.key === params.segment)) {
+      setActiveSegment(params.segment as ExploreSegment);
+    }
+  }, [params.segment, segments]);
+
+  useEffect(() => {
+    if (typeof params.q === 'string') {
+      setSearch(params.q);
+    }
+  }, [params.q]);
 
   useEffect(() => {
     if (segments.length > 0 && !segments.some((s) => s.key === activeSegment)) {
@@ -126,15 +143,21 @@ export default function ExploreScreen() {
         </View>
       ) : activeSegment === 'partners' ? (
         <View style={{ flex: 1 }}>
-          <PartnersBrowseScreen />
+          <Suspense fallback={<ListSkeleton count={4} />}>
+            <PartnersBrowseScreen />
+          </Suspense>
         </View>
       ) : activeSegment === 'clubs' ? (
         <View style={{ flex: 1 }}>
-          <ClubsScreen />
+          <Suspense fallback={<ListSkeleton count={4} />}>
+            <ClubsScreen />
+          </Suspense>
         </View>
       ) : activeSegment === 'feed' ? (
         <View style={{ flex: 1 }}>
-          <FeedScreen />
+          <Suspense fallback={<ListSkeleton count={4} />}>
+            <FeedScreen />
+          </Suspense>
         </View>
       ) : (
         <>
@@ -246,7 +269,7 @@ export default function ExploreScreen() {
       ) : Platform.OS !== 'web' ? (
         <View style={styles.mapContainer}>
           <MapView
-            style={styles.map}
+            style={styles.map as any}
             initialRegion={{
               latitude: latitude || 48.8566,
               longitude: longitude || 2.3522,

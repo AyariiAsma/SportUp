@@ -112,7 +112,7 @@ export default function AdminDashboardScreen() {
         refreshControl={
           <RefreshControl
             refreshing={isRefetching}
-            onRefresh={refetch}
+            onRefresh={() => { void refetch(); }}
             tintColor={theme.colors.primary}
           />
         }

@@ -5,7 +5,6 @@ import {
 import {
   KeyboardAvoidingView,
   KeyboardAwareScrollView,
-  KeyboardToolbar,
 } from 'react-native-keyboard-controller';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -356,7 +355,7 @@ export default function EventDetailScreen() {
           refreshControl={
             <RefreshControl
               refreshing={isRefetching}
-              onRefresh={refetch}
+              onRefresh={() => { void refetch(); }}
               tintColor={theme.colors.primary}
               colors={[theme.colors.primary]}
             />
@@ -803,7 +802,6 @@ export default function EventDetailScreen() {
           )}
         </View>
       </KeyboardAvoidingView>
-      <KeyboardToolbar doneText="Done" />
 
       {/* Hidden flyer generator component */}
       <View style={{ position: 'absolute', top: -9999, left: -9999, opacity: 0 }} pointerEvents="none">

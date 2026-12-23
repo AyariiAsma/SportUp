@@ -11,7 +11,6 @@ import {
 import {
   KeyboardAvoidingView,
   KeyboardAwareScrollView,
-  KeyboardToolbar,
 } from 'react-native-keyboard-controller';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -253,7 +252,6 @@ export default function PartnerRequestDetailScreen() {
         )}
       </KeyboardAwareScrollView>
       </KeyboardAvoidingView>
-      <KeyboardToolbar doneText="Done" />
     </SafeAreaView>
   );
 }

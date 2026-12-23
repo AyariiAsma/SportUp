@@ -205,17 +205,22 @@ export interface MailDiagnosticStatus {
   sandboxSender: boolean;
 }
 
+function cleanEnv(value?: string): string {
+  if (!value) return '';
+  return value.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+}
+
 /**
  * Safe diagnostic summary for startup logs and admin health checks (never leaks credentials).
  */
 export function getMailDiagnosticStatus(): MailDiagnosticStatus {
-  const smtpHost = process.env.SMTP_HOST?.trim();
-  const providerKey = process.env.MAIL_PROVIDER_KEY?.trim();
-  const from = getMailFrom();
+  const smtpHost = cleanEnv(process.env.SMTP_HOST);
+  const providerKey = cleanEnv(process.env.MAIL_PROVIDER_KEY);
+  const from = cleanEnv(getMailFrom());
 
   const mode: MailDiagnosticStatus['mode'] = smtpHost
     ? 'smtp'
-    : providerKey?.startsWith('xkeysib-')
+    : providerKey.startsWith('xkeysib-')
       ? 'brevo'
       : providerKey
         ? 'resend'
@@ -255,9 +260,9 @@ export async function sendMail(msg: SendMailOptions): Promise<void> {
     return;
   }
 
-  const from = getMailFrom();
-  const providerKey = process.env.MAIL_PROVIDER_KEY?.trim();
-  const smtpHost = process.env.SMTP_HOST?.trim();
+  const from = cleanEnv(getMailFrom());
+  const providerKey = cleanEnv(process.env.MAIL_PROVIDER_KEY);
+  const smtpHost = cleanEnv(process.env.SMTP_HOST);
 
   if (smtpHost) {
     const port = parseInt(process.env.SMTP_PORT || '587', 10);

@@ -22,6 +22,7 @@ export type FeatureKey =
   | 'partners'
   | 'clubs'
   | 'leaderboard'
+  | 'leaderboardAdvancedFilters'
   | 'motivation'
   | 'goals'
   | 'kudos'
@@ -329,6 +330,25 @@ export const FEATURE_REGISTRY: readonly FeatureDefinition[] = [
       apiRoutes: ['GET /api/v1/leaderboard', 'GET /api/v1/points/leaderboard', 'GET /api/v1/rank/leaderboard'],
     },
   },
+  {
+    key: 'leaderboardAdvancedFilters',
+    label: {
+      en: 'Leaderboard Advanced Filters',
+      fr: 'Filtres avancés du classement',
+      ar: 'فلاتر الترتيب المتقدمة',
+    },
+    description: 'Optional City and Near Me controls on the leaderboard screen.',
+    category: 'COMMUNITY',
+    defaultEnabled: false,
+    dependsOn: ['leaderboard'],
+    softDependsOn: [],
+    lockedOn: false,
+    requiresBuild: false,
+    controls: {
+      screens: ['(tabs)/leaderboard (City & Near Me controls)'],
+      apiRoutes: ['GET /api/v1/leaderboard?scope=city&nearMe=true'],
+    },
+  },
 
   // ─── RETENTION ───────────────────────────────────────────
   {
@@ -614,6 +634,7 @@ export const FEATURE_PRESETS: Record<FeaturePresetName, Record<FeatureKey, boole
     partners: false,
     clubs: false,
     leaderboard: false,
+    leaderboardAdvancedFilters: false,
     motivation: false,
     goals: false,
     kudos: false,
@@ -641,6 +662,7 @@ export const FEATURE_PRESETS: Record<FeaturePresetName, Record<FeatureKey, boole
     partners: true,
     clubs: true,
     leaderboard: true,
+    leaderboardAdvancedFilters: false,
     motivation: true,
     goals: true,
     kudos: true,
@@ -668,6 +690,7 @@ export const FEATURE_PRESETS: Record<FeaturePresetName, Record<FeatureKey, boole
     partners: true,
     clubs: true,
     leaderboard: true,
+    leaderboardAdvancedFilters: true,
     motivation: true,
     goals: true,
     kudos: true,

@@ -3,6 +3,7 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import NetInfo from '@react-native-community/netinfo';
 import * as Notifications from 'expo-notifications';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../../src/stores/auth.store';
 import { useLocationStore } from '../../src/stores/location.store';
 import { useOnboardingStore } from '../../src/stores/onboarding.store';
@@ -12,6 +13,9 @@ import { useFeaturesStore } from '../../src/stores/features.store';
 import { AppErrorBoundary } from '../../src/components/common/AppErrorBoundary';
 import { ServerWakeBanner } from '../../src/components/common/ServerWakeBanner';
 import { initMobileSentry } from '../../src/services/telemetry';
+import { hydrateQueryCache, startQueryCachePersistence } from '../../src/utils/queryCache';
+import { markStartup } from '../../src/utils/startupTimer';
+import { resolveNotificationRoute } from '../../src/utils/notificationRouting';
 import { theme } from '../../src/theme';
 import { ActivityIndicator, View, StyleSheet, AppState, Alert } from 'react-native';
 import { api } from '../../src/services/api';
@@ -76,38 +80,71 @@ export default function AppLayout() {
   const isFeatureEnabled = useFeaturesStore((s) => s.isEnabled);
   const flagsState = useFeaturesStore((s) => s.flags);
   const previewOverrides = useFeaturesStore((s) => s.previewOverrides);
+  const queryClient = useQueryClient();
   const router = useRouter();
   const segments = useSegments();
 
-  // Initialize Sentry (if DSN configured) & load persisted onboarding + cached flags (non-blocking)
+  // Hydrate persisted cache & flags immediately (non-blocking); defer heavy init until after first render
   useEffect(() => {
-    initMobileSentry();
+    markStartup('app-layout:mount');
+    hydrateQueryCache(queryClient).then(() => markStartup('query-cache:hydrated'));
+    const stopPersist = startQueryCachePersistence(queryClient);
     loadOnboardingState();
     refreshPendingCount();
-    loadCachedFlags();
-    refreshFlags();
-  }, []);
+    loadCachedFlags().then(() => markStartup('features:cached-loaded'));
+    refreshFlags().then(() => markStartup('features:refreshed'));
 
-  // Deep-link push notification taps directly to chat, event, or beacon screen
-  useEffect(() => {
-    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const data = response.notification.request.content.data as any;
-      if (data?.conversationId) {
-        router.push(`/(app)/chat/${data.conversationId}` as any);
-      } else if (data?.eventId) {
-        router.push(`/(app)/event/${data.eventId}` as any);
-      } else if (data?.screen === 'points') {
-        router.push('/(app)/points' as any);
-      }
-    });
-    return () => sub.remove();
-  }, [router]);
+    const deferredTimer = setTimeout(() => {
+      initMobileSentry();
+      markStartup('sentry:initialized');
+    }, 0);
 
-  // Auto-flush queued offline workouts & poll unread count every 15s while active
+    return () => {
+      clearTimeout(deferredTimer);
+      stopPersist();
+    };
+  }, [queryClient]);
+
+  // Deep-link push notification taps (foreground, background & cold start)
   useEffect(() => {
     if (!isAuthenticated) return;
-    flushOfflineQueue();
+    Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        const data = response?.notification?.request?.content?.data as any;
+        const route = resolveNotificationRoute(data, data?.type);
+        if (route) {
+          router.push(route as any);
+        }
+      })
+      .catch(() => {});
+
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response.notification.request.content.data as any;
+      const route = resolveNotificationRoute(data, data?.type);
+      if (route) {
+        router.push(route as any);
+      }
+    });
+    const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+      const data = notification.request.content.data as any;
+      if (data?.conversationId || data?.type === 'NEW_MESSAGE') {
+        refreshUnread();
+      }
+    });
+    return () => {
+      sub.remove();
+      receivedSub.remove();
+    };
+  }, [isAuthenticated, router]);
+
+  // Auto-flush queued offline workouts (deferred after first render) & poll unread count every 15s
+  useEffect(() => {
+    if (!isAuthenticated) return;
     refreshUnread();
+
+    const deferredFlushTimer = setTimeout(() => {
+      flushOfflineQueue();
+    }, 0);
 
     const unreadInterval = setInterval(() => {
       refreshUnread();
@@ -130,6 +167,7 @@ export default function AppLayout() {
     });
 
     return () => {
+      clearTimeout(deferredFlushTimer);
       clearInterval(unreadInterval);
       appStateSub.remove();
       netSub();

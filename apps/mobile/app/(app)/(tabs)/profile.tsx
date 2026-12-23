@@ -12,6 +12,8 @@ import { Button } from '../../../src/components/common/Button';
 import { resolveMediaUrl } from '../../../src/services/post.service';
 import { pointsService } from '../../../src/services/points.service';
 import { chatService } from '../../../src/services/chat.service';
+import { sportService } from '../../../src/services/sport.service';
+import { clubService } from '../../../src/services/club.service';
 import { FeatureGate, useFeature } from '../../../src/components/common/FeatureGate';
 import { Alert } from 'react-native';
 import { useState } from 'react';
@@ -38,6 +40,7 @@ export default function ProfileScreen() {
   const [modalType, setModalType] = useState<'followers' | 'following' | null>(null);
   const pointsEnabled = useFeature('points');
   const chatEnabled = useFeature('chat');
+  const clubsEnabled = useFeature('clubs');
 
   const { data: profile, isLoading, refetch } = useQuery({
     queryKey: ['profile', 'me'],
@@ -65,7 +68,41 @@ export default function ProfileScreen() {
     enabled: pointsEnabled,
   });
 
+  const { data: allSports = [] } = useQuery({
+    queryKey: ['sports'],
+    queryFn: () => sportService.getSports(),
+    staleTime: 5 * 60_000,
+  });
+
+  const { data: myClubsData } = useQuery({
+    queryKey: ['clubs', 'me'],
+    queryFn: () => clubService.getMyClubs(),
+    enabled: clubsEnabled,
+    staleTime: 60_000,
+  });
+
   const displayProfile = profile || user;
+
+  const preferredSportChips = ((displayProfile as any)?.preferredSports || [])
+    .map((idOrName: string) =>
+      allSports.find((s) => s.id === idOrName || s.name === idOrName)
+    )
+    .filter(Boolean) as typeof allSports;
+
+  const handleOpenSportCommunity = (sport: (typeof allSports)[number]) => {
+    if (!clubsEnabled) {
+      router.push('/(app)/profile/edit' as any);
+      return;
+    }
+    const matchingCommunity = (myClubsData?.clubs || []).find(
+      (c) => c.type === 'SPORT_COMMUNITY' && c.sportId === sport.id
+    );
+    if (matchingCommunity) {
+      router.push(`/(app)/club/${matchingCommunity.id}` as any);
+    } else {
+      router.push('/(app)/club' as any);
+    }
+  };
   const rank = (profile as any)?.rank ?? {
     score: (displayProfile as any)?.rankScore ?? 0,
     nextLevel: null,
@@ -87,7 +124,7 @@ export default function ProfileScreen() {
         refreshControl={
           <RefreshControl
             refreshing={isLoading}
-            onRefresh={refetch}
+            onRefresh={() => { void refetch(); }}
             tintColor={theme.colors.primary}
             colors={[theme.colors.primary]}
           />
@@ -150,6 +187,41 @@ export default function ProfileScreen() {
           {Boolean(displayProfile?.bio) && (
             <Text style={styles.bio}>{displayProfile?.bio}</Text>
           )}
+
+          {/* ── Preferred Sports Chips (tap to open sport community) ── */}
+          <View style={styles.prefSportsRow}>
+            {preferredSportChips.length > 0 ? (
+              preferredSportChips.map((sport) => (
+                <TouchableOpacity
+                  key={sport.id}
+                  style={[
+                    styles.prefSportChip,
+                    { borderColor: (sport.color || theme.colors.primary) + '55' },
+                  ]}
+                  onPress={() => handleOpenSportCommunity(sport)}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons
+                    name="fitness-outline"
+                    size={12}
+                    color={sport.color || theme.colors.primary}
+                  />
+                  <Text style={styles.prefSportChipText}>{sport.label}</Text>
+                </TouchableOpacity>
+              ))
+            ) : (
+              <TouchableOpacity
+                style={styles.prefSportChip}
+                onPress={() => router.push('/(app)/profile/edit' as any)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="add-outline" size={13} color={theme.colors.primary} />
+                <Text style={[styles.prefSportChipText, { color: theme.colors.primary }]}>
+                  Add your sports
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
 
           {/* ── Per-sport points card linking to Points & Rules ── */}
           <FeatureGate feature="points">
@@ -599,8 +671,32 @@ const styles = StyleSheet.create({
     fontSize: theme.typography.size.sm,
     color: theme.colors.textSecondary,
     textAlign: 'center',
-    marginBottom: theme.spacing.md,
+    marginBottom: theme.spacing.sm,
     lineHeight: 20,
+  },
+  prefSportsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 6,
+    marginBottom: theme.spacing.md,
+    paddingHorizontal: 8,
+  },
+  prefSportChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 9999,
+    backgroundColor: theme.colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  prefSportChipText: {
+    fontSize: 11,
+    fontFamily: theme.typography.fontFamily.semiBold,
+    color: theme.colors.text,
   },
   rankCard: {
     alignSelf: 'stretch',

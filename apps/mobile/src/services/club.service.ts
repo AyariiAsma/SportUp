@@ -192,9 +192,26 @@ export const clubService = {
     return res.data;
   },
 
-  async getMembers(clubId: string) {
-    const res = await api.get(`/clubs/${clubId}/members`);
+  async getMembers(clubId: string, params?: { search?: string; page?: number; limit?: number }) {
+    const res = await api.get(`/clubs/${clubId}/members`, { params });
     return res.data.data as any[];
+  },
+
+  async getMembersPaginated(
+    clubId: string,
+    params?: { search?: string; page?: number; limit?: number }
+  ) {
+    const res = await api.get(`/clubs/${clubId}/members`, { params });
+    return {
+      members: (res.data.data || []) as any[],
+      meta: (res.data.meta || { total: (res.data.data || []).length, page: 1, limit: 50, totalPages: 1, hasMore: false }) as {
+        total: number;
+        page: number;
+        limit: number;
+        totalPages: number;
+        hasMore: boolean;
+      },
+    };
   },
 
   async inviteMember(clubId: string, userId: string) {

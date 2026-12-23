@@ -209,7 +209,7 @@ export default function PartnersBrowseScreen() {
           renderItem={renderCard}
           contentContainerStyle={styles.listContent}
           refreshControl={
-            <RefreshControl refreshing={isLoading} onRefresh={refetch} tintColor={theme.colors.primary} />
+            <RefreshControl refreshing={isLoading} onRefresh={() => { void refetch(); }} tintColor={theme.colors.primary} />
           }
           ListHeaderComponent={
             suggestions.length > 0 ? (
@@ -231,7 +231,7 @@ export default function PartnersBrowseScreen() {
                   ))}
                 </ScrollView>
               </View>
-            ) : null
+            ) : undefined
           }
           ListEmptyComponent={
             <View style={styles.center}>
@@ -257,7 +257,7 @@ export default function PartnersBrowseScreen() {
                   onPress={() => setPage((p) => p + 1)}
                 />
               </View>
-            ) : null
+            ) : undefined
           }
         />
       )}

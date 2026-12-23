@@ -1,4 +1,4 @@
-import { api } from './api';
+import { api, setCachedAccessToken, clearCachedAccessToken } from './api';
 import { storage } from '../utils/storage';
 import { signOutGoogleSafely } from '../utils/googleAuth';
 import { useAuthStore } from '../stores/auth.store';
@@ -22,6 +22,7 @@ export const authService = {
     
     await storage.setItem('access_token', tokens.accessToken);
     await storage.setItem('refresh_token', tokens.refreshToken);
+    setCachedAccessToken(tokens.accessToken);
     
     useAuthStore.getState().setUser(user);
     return response.data.data;
@@ -33,6 +34,7 @@ export const authService = {
     
     await storage.setItem('access_token', tokens.accessToken);
     await storage.setItem('refresh_token', tokens.refreshToken);
+    setCachedAccessToken(tokens.accessToken);
     
     // Ensure onboarding state is reset for a brand new user
     await storage.deleteItem('onboarding_completed');
@@ -51,6 +53,7 @@ export const authService = {
     } catch (error) {
       console.error('Logout failed:', error);
     } finally {
+      clearCachedAccessToken();
       await storage.deleteItem('access_token');
       await storage.deleteItem('refresh_token');
       await signOutGoogleSafely();
@@ -70,6 +73,7 @@ export const authService = {
 
     await storage.setItem('access_token', tokens.accessToken);
     await storage.setItem('refresh_token', tokens.refreshToken);
+    setCachedAccessToken(tokens.accessToken);
 
     if (isNewUser) {
       await storage.deleteItem('onboarding_completed');

@@ -174,7 +174,7 @@ export default function AnalyticsScreen() {
         <ScrollView
           showsVerticalScrollIndicator={false}
           refreshControl={
-            <RefreshControl refreshing={isLoading} onRefresh={refetch} tintColor={theme.colors.primary} />
+            <RefreshControl refreshing={isLoading} onRefresh={() => { void refetch(); }} tintColor={theme.colors.primary} />
           }
           contentContainerStyle={styles.scrollContent}
         >

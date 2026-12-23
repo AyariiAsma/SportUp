@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../../../src/theme';
@@ -25,17 +25,46 @@ const PRIVACY_LABELS: Record<string, { label: string; color: string }> = {
   INVITE_ONLY: { label: 'Invite Only', color: '#8B5CF6' },
 };
 
+function normalizeClubName(v: string): string {
+  return v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
 export default function ClubsScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ q?: string }>();
   const qc = useQueryClient();
   const { user } = useAuthStore();
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
 
   const [tab, setTab] = useState<'my' | 'discover'>('discover');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(params.q || '');
+  const [debouncedSearch, setDebouncedSearch] = useState((params.q || '').trim());
   const [cityFilter, setCityFilter] = useState('');
   const [selectedSportId, setSelectedSportId] = useState<string>('');
   const [clubTypeFilter, setClubTypeFilter] = useState<'ALL' | 'SPORT_COMMUNITY' | 'LOCAL_CLUB'>('ALL');
+
+  useEffect(() => {
+    if (typeof params.q === 'string') {
+      setSearch(params.q);
+    }
+  }, [params.q]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const hasActiveFilters = Boolean(
+    search.trim() || cityFilter.trim() || selectedSportId || clubTypeFilter !== 'ALL'
+  );
+
+  const clearFilters = () => {
+    setSearch('');
+    setDebouncedSearch('');
+    setCityFilter('');
+    setSelectedSportId('');
+    setClubTypeFilter('ALL');
+  };
 
   const { data: sports = [] } = useQuery({
     queryKey: ['sports'],
@@ -48,16 +77,27 @@ export default function ClubsScreen() {
     refetch: refetchDiscover,
     isRefetching: discoverRefetching,
   } = useQuery({
-    queryKey: ['clubs', 'discover', search, cityFilter, selectedSportId, clubTypeFilter],
+    queryKey: ['clubs', 'discover', debouncedSearch, cityFilter, selectedSportId, clubTypeFilter],
     queryFn: () =>
       clubService.exploreClubs({
-        search: search.trim() || undefined,
+        search: debouncedSearch || undefined,
         city: cityFilter.trim() || undefined,
         sportId: selectedSportId || undefined,
         type: clubTypeFilter === 'ALL' ? undefined : clubTypeFilter,
         limit: 40,
       }),
   });
+
+  const { data: myRequests = [] } = useQuery({
+    queryKey: ['clubs', 'my-requests'],
+    queryFn: () => clubService.getMyClubRequests(),
+    staleTime: 60_000,
+  });
+
+  const pendingCreationRequests = useMemo(
+    () => (myRequests || []).filter((r: any) => r.status === 'PENDING'),
+    [myRequests]
+  );
   const canCreateDirectly =
     isSuperAdmin || (discoverData?.clubCreationPolicy ?? 'LOCAL_CLUBS_OPEN') === 'LOCAL_CLUBS_OPEN';
 
@@ -109,11 +149,10 @@ export default function ClubsScreen() {
   const clubsList = useMemo(() => {
     if (tab === 'my') {
       const list = myData?.clubs || [];
+      const normSearch = debouncedSearch ? normalizeClubName(debouncedSearch) : '';
       return list.filter((c) => {
         const matchSearch =
-          !search.trim() ||
-          c.name.toLowerCase().includes(search.trim().toLowerCase()) ||
-          (c.city || '').toLowerCase().includes(search.trim().toLowerCase());
+          !normSearch || normalizeClubName(c.name).includes(normSearch);
         const matchSport = !selectedSportId || c.sportId === selectedSportId;
         const matchType = clubTypeFilter === 'ALL' || (c.type || 'LOCAL_CLUB') === clubTypeFilter;
         const matchCity =
@@ -123,7 +162,7 @@ export default function ClubsScreen() {
       });
     }
     return discoverData?.clubs || [];
-  }, [tab, myData, discoverData, search, cityFilter, selectedSportId, clubTypeFilter]);
+  }, [tab, myData, discoverData, debouncedSearch, cityFilter, selectedSportId, clubTypeFilter]);
 
   const isLoading = tab === 'my' ? myLoading : discoverLoading;
   const isRefreshing = tab === 'my' ? myRefetching : discoverRefetching;
@@ -313,7 +352,52 @@ export default function ClubsScreen() {
             </TouchableOpacity>
           ))}
         </ScrollView>
+
+        {hasActiveFilters && (
+          <TouchableOpacity
+            onPress={clearFilters}
+            style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 }}
+          >
+            <Ionicons name="close-circle-outline" size={14} color={theme.colors.primary} />
+            <Text style={{ color: theme.colors.primary, fontSize: 12, fontWeight: '700' }}>
+              Clear filters
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
+
+      {tab === 'my' && pendingCreationRequests.length > 0 && (
+        <View style={{ paddingHorizontal: 16, marginBottom: 8, gap: 6 }}>
+          {pendingCreationRequests.map((req: any) => (
+            <View
+              key={req.id}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                backgroundColor: theme.colors.surface,
+                borderRadius: 12,
+                padding: 12,
+                borderWidth: 1,
+                borderColor: 'rgba(245,158,11,0.35)',
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: theme.colors.text, fontWeight: '700', fontSize: 14 }}>
+                  {req.name}
+                </Text>
+                <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
+                  {req.city || 'Local club'}
+                </Text>
+              </View>
+              <View style={styles.pendingPill}>
+                <Ionicons name="time-outline" size={14} color="#F59E0B" />
+                <Text style={styles.pendingText}>Pending approval</Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
 
       {isLoading ? (
         <ListSkeleton count={4} />
@@ -326,7 +410,7 @@ export default function ClubsScreen() {
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
-              onRefresh={() => (tab === 'my' ? refetchMy() : refetchDiscover())}
+              onRefresh={() => { void (tab === 'my' ? refetchMy() : refetchDiscover()); }}
               tintColor={theme.colors.primary}
             />
           }
@@ -352,11 +436,7 @@ export default function ClubsScreen() {
                 ) : (
                   <TouchableOpacity
                     style={styles.emptyPrimaryBtn}
-                    onPress={() => {
-                      setSearch('');
-                      setCityFilter('');
-                      setSelectedSportId('');
-                    }}
+                    onPress={clearFilters}
                   >
                     <Text style={styles.emptyPrimaryText}>Clear Filters</Text>
                   </TouchableOpacity>

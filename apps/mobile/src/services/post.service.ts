@@ -149,6 +149,11 @@ export const postService = {
     await api.delete(`/posts/${id}/like`);
   },
 
+  async getPost(postId: string): Promise<Post> {
+    const res = await api.get<ApiResponse<Post>>(`/posts/${postId}`);
+    return res.data.data;
+  },
+
   async getComments(postId: string): Promise<PostComment[]> {
     const response = await api.get<ApiResponse<PostComment[]>>(`/posts/${postId}/comments`);
     return response.data.data;

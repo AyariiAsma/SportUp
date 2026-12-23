@@ -327,6 +327,7 @@ SportUp hides secondary features behind database-backed feature flags so launch 
 | `partners` | Training Partners | `COMMUNITY` | ON | — | `chat` | No | OFF / ON / ON | `(tabs)/index (Partners segment)`, `(app)/partners/index`, `(app)/partners/[id]`, `/api/v1/partners/*` |
 | `clubs` | Sport Communities & Clubs | `COMMUNITY` | ON | — | `events`, `leaderboard`, `inviteLinks` | No | OFF / ON / ON | `(tabs)/index (Clubs segment)`, `(app)/club/index`, `(app)/club/[id]`, `/api/v1/clubs/*`, `GET /api/v1/me/clubs` |
 | `leaderboard` | Leaderboards | `COMMUNITY` | ON | `points` | — | No | OFF / ON / ON | `(tabs)/leaderboard`, `(tabs)/home (Your rank card)`, `(app)/club/[id] (Leaderboard sub-tab)`, `GET /api/v1/leaderboard`, `GET /api/v1/points/leaderboard` |
+| `leaderboardAdvancedFilters` | Leaderboard Advanced Filters | `COMMUNITY` | OFF | `leaderboard` | — | No | OFF / OFF / ON | `(tabs)/leaderboard (City & Near Me controls)`, `GET /api/v1/leaderboard?scope=city&nearMe=true` |
 | `motivation` | Daily Motivation | `RETENTION` | ON | — | — | No | OFF / ON / ON | `(tabs)/home (Daily Motivation card)`, `/api/v1/motivation/*` |
 | `goals` | Goals, Streaks & Personal Records | `RETENTION` | ON | `tracking` | `storeReview` | No | OFF / ON / ON | `(app)/profile/goals`, `(app)/profile/personal-records`, `GET /api/v1/analytics/goals`, `POST /api/v1/analytics/goals` |
 | `kudos` | Activity Kudos | `RETENTION` | ON | `tracking` | `notifications` | No | OFF / ON / ON | `(app)/run/[id] (Kudos button)`, `(app)/settings (Activity Kudos toggle)`, `POST /api/v1/runs/:id/kudos`, `GET /api/v1/runs/:id/kudos` |
@@ -344,34 +345,11 @@ SportUp hides secondary features behind database-backed feature flags so launch 
 
 ---
 
-## 🚩 Feature Flags
-
-SportUp hides secondary features behind database-backed feature flags so launch UX stays simple without deleting any code, tables, routes, or user data.
-
-### How feature flags work
-- **Single source of truth:** `FEATURE_REGISTRY` in [packages/shared/src/config/features.ts](packages/shared/src/config/features.ts) defines every key, label (EN/FR/AR), category, default state, hard (`dependsOn`) and soft (`softDependsOn`) dependencies, `lockedOn` safety locks, and governed screens/routes.
-- **Database & API:** Stored in `feature_flags` (seeded idempotently without overwriting admin changes). Served via `GET /api/v1/config/features` (60s in-memory cache, `ETag` / `304`, anonymous users receive only `{ auth: true }`). Enforced per route on the server with `requireFeature(key)` returning `404 { code: "FEATURE_DISABLED" }`.
-- **Mobile:** Loaded non-blockingly at startup via `useFeaturesStore` (`AsyncStorage` cache + registry default fallback), gated with `useFeature(key)` / `<FeatureGate>`, and guarded in `apps/mobile/app/(app)/_layout.tsx` so deep links to disabled features redirect to Home.
-
-### How to turn a feature on or off from the admin panel
-- **Mobile:** `Settings` → `Admin Panel` → **Feature Flags**.
-- **Web:** Sign in as `SUPER_ADMIN` → **Features** tab.
-- Every toggle, rollout percentage (`0–100%`), allow/deny user override, preset change, and reset asks for confirmation, shows hard/soft dependency warnings, writes an immutable `AuditLog` entry, and invalidates the server cache immediately. `lockedOn` features (`auth`, `tracking`, `privacy`, `liveBeacon`) cannot be disabled.
-
-### How to add a new feature flag (3 steps)
-1. Add the flag definition to `FEATURE_REGISTRY` and `FEATURE_PRESETS` in [packages/shared/src/config/features.ts](packages/shared/src/config/features.ts).
-2. Gate the API route with `requireFeature('<key>')` (and mobile UI with `<FeatureGate feature="<key>">` / `useFeature('<key>')`).
-3. Run `npm run docs:features` (and add tests) so the Feature Matrix below stays in sync.
-
-### Launch presets
-- **MINIMAL:** Core & safety essentials only (`storeReview` OFF).
-- **STANDARD:** Core + community + everyday retention (`storeReview` ON).
-- **FULL:** All features enabled (including analytics, challenges, import, route builder, and optional premium).
-
-### Feature Matrix
-
-<!-- FEATURE_MATRIX_START -->
-<!-- FEATURE_MATRIX_END -->
+## 🧭 Core UX Highlights
+- **Home:** Search bar for events & clubs, 3 adaptive quick-action buttons (**Events**, **Partners**, **Clubs**), sport filter chips, **Your rank** card, and **Latest feed** preview. Activity tracking lives in the center **Record** tab button.
+- **Clubs:** Name-only accent-insensitive debounced search (`city` and `sportId` are separate filters), `Clear filters` resets all active filters including type, pending creation requests show a **Pending approval** state, and each club links to a paginated/searchable **See all members** screen.
+- **Leaderboard:** Sport selector chips, **All / Week / Month** switch (default: **All**), and a single **Filter** bottom sheet (**Everyone**, **Following**, **Club** filtered by selected sport). City and Near Me live behind `leaderboardAdvancedFilters` (OFF by default).
+- **Personal Records backfill:** Run `cd apps/api && npx tsx src/scripts/recalculatePersonalRecords.ts --dry-run` (then `--apply`) to recompute PRs idempotently from existing `COMPLETED` activities.
 
 ---
 

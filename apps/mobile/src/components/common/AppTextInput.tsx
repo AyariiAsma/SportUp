@@ -93,7 +93,7 @@ export const AppTextInput = React.forwardRef<RNTextInput, AppTextInputProps>(
           {leftIcon ? <View style={styles.leftIconContainer}>{leftIcon}</View> : null}
 
           <RNTextInput
-            ref={ref}
+            ref={ref as any}
             style={[
               styles.input,
               {

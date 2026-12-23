@@ -62,6 +62,14 @@ async function resolveClubByIdOrSlug(idOrSlug: string) {
   });
 }
 
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 async function listClubsHandler(request: any, reply: any) {
   const caller = await getCallerIdentity(request);
   const query = clubQuerySchema.parse(request.query);
@@ -74,24 +82,21 @@ async function listClubsHandler(request: any, reply: any) {
   }
   if (query.sportType) where.sportType = query.sportType;
   if (query.privacy) where.privacy = query.privacy as ClubPrivacy;
-  if (query.city) where.city = { contains: query.city, mode: 'insensitive' };
-  if (query.region) where.region = { contains: query.region, mode: 'insensitive' };
-  if (query.search) {
-    where.OR = [
-      { name: { contains: query.search, mode: 'insensitive' } },
-      { description: { contains: query.search, mode: 'insensitive' } },
-      { city: { contains: query.search, mode: 'insensitive' } },
-    ];
-  }
+  if (query.city) where.city = { contains: query.city.trim(), mode: 'insensitive' };
+  if (query.region) where.region = { contains: query.region.trim(), mode: 'insensitive' };
 
-  const [total, rows, policy] = await Promise.all([
-    prisma.club.count({ where }),
+  const trimmedSearch = query.search?.trim() || '';
+  const normalizedSearch = trimmedSearch ? normalizeSearchText(trimmedSearch) : '';
+
+  const [rawRows, policy] = await Promise.all([
     prisma.club.findMany({
       where,
-      ...(query.cursor
-        ? { cursor: { id: query.cursor }, skip: 1 }
-        : { skip: (query.page - 1) * query.limit }),
-      take: query.limit + 1,
+      ...(normalizedSearch
+        ? {}
+        : query.cursor
+          ? { cursor: { id: query.cursor }, skip: 1 }
+          : { skip: (query.page - 1) * query.limit }),
+      ...(normalizedSearch ? { take: 500 } : { take: query.limit + 1 }),
       include: {
         sport: true,
         members: {
@@ -111,8 +116,26 @@ async function listClubsHandler(request: any, reply: any) {
     getClubCreationPolicy(prisma),
   ]);
 
-  const hasMore = rows.length > query.limit;
-  const pageRows = hasMore ? rows.slice(0, query.limit) : rows;
+  let total: number;
+  let pageRows: typeof rawRows;
+  let hasMore: boolean;
+
+  if (normalizedSearch) {
+    // Name-only, case-insensitive, accent-insensitive match
+    const filtered = rawRows.filter((c) => normalizeSearchText(c.name).includes(normalizedSearch));
+    total = filtered.length;
+    const startIdx = query.cursor
+      ? Math.max(0, filtered.findIndex((c) => c.id === query.cursor) + 1)
+      : (query.page - 1) * query.limit;
+    const sliced = filtered.slice(startIdx, startIdx + query.limit + 1);
+    hasMore = sliced.length > query.limit;
+    pageRows = hasMore ? sliced.slice(0, query.limit) : sliced;
+  } else {
+    total = await prisma.club.count({ where });
+    hasMore = rawRows.length > query.limit;
+    pageRows = hasMore ? rawRows.slice(0, query.limit) : rawRows;
+  }
+
   const nextCursor = hasMore && pageRows.length > 0 ? pageRows[pageRows.length - 1].id : null;
 
   const formatted = pageRows.map((c) => {
@@ -956,18 +979,65 @@ export const clubRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
       caller.role === UserRole.SUPER_ADMIN ||
       (mine?.status === ClubMemberStatus.ACTIVE && hasClubManagerRole(mine.role));
 
-    const members = await prisma.clubMember.findMany({
-      where: {
-        clubId: club.id,
-        status: isManager ? { in: [ClubMemberStatus.ACTIVE, ClubMemberStatus.BANNED] } : ClubMemberStatus.ACTIVE,
+    const q = (request.query || {}) as { search?: string; page?: string; limit?: string };
+    const page = Math.max(1, parseInt(q.page || '1', 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(q.limit || '50', 10) || 50));
+    const searchNorm = q.search ? normalizeSearchText(q.search) : '';
+
+    const where: any = {
+      clubId: club.id,
+      status: isManager
+        ? { in: [ClubMemberStatus.ACTIVE, ClubMemberStatus.BANNED] }
+        : ClubMemberStatus.ACTIVE,
+      user: {
+        isActive: true,
+        ...(!isManager
+          ? {
+              OR: [
+                { settings: null },
+                { settings: { is: { showOnLeaderboard: true } } },
+              ],
+            }
+          : {}),
       },
+    };
+
+    const allMembers = await prisma.clubMember.findMany({
+      where,
       orderBy: [{ status: 'asc' }, { role: 'desc' }, { joinedAt: 'asc' }],
       include: {
-        user: { select: { id: true, name: true, username: true, avatar: true, rankScore: true } },
+        user: {
+          select: {
+            id: true,
+            name: true,
+            username: true,
+            avatar: true,
+            city: true,
+            rankScore: true,
+          },
+        },
       },
     });
 
-    return reply.send({ success: true, data: members });
+    const filtered = searchNorm
+      ? allMembers.filter((m) => normalizeSearchText(m.user.name).includes(searchNorm))
+      : allMembers;
+
+    const total = filtered.length;
+    const start = (page - 1) * limit;
+    const paged = filtered.slice(start, start + limit);
+
+    return reply.send({
+      success: true,
+      data: paged,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+        hasMore: start + paged.length < total,
+      },
+    });
   });
 
   // POST /clubs/:id/invite - invite / enroll a user into club (for INVITE_ONLY or open onboarding)

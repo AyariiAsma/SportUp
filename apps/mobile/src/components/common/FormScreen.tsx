@@ -35,12 +35,12 @@ export function FormScreen({
   keyboardVerticalOffset = 0,
   bottomOffset,
   extraKeyboardSpace = 24,
-  showKeyboardToolbar = true,
+  showKeyboardToolbar = false,
 }: FormScreenProps) {
   const effectiveBottomOffset = bottomOffset ?? (footer ? 112 : 28);
 
   return (
-    <SafeAreaView edges={edges} style={[styles.safeArea, style]}>
+    <SafeAreaView edges={edges} style={[styles.safeArea, style] as any}>
       {header}
       <KeyboardAvoidingView
         style={styles.flex}
@@ -49,7 +49,7 @@ export function FormScreen({
       >
         <KeyboardAwareScrollView
           style={styles.flex}
-          contentContainerStyle={[styles.scrollContent, contentContainerStyle]}
+          contentContainerStyle={[styles.scrollContent, contentContainerStyle] as any}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}

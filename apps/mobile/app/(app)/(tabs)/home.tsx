@@ -2,7 +2,7 @@ import {
   View, Text, StyleSheet, SafeAreaView, FlatList,
   ActivityIndicator, TouchableOpacity, ScrollView, RefreshControl, Image
 } from 'react-native';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
@@ -26,6 +26,8 @@ import { useUnreadStore } from '../../../src/stores/unread.store';
 import { useFeature } from '../../../src/stores/features.store';
 import { postService } from '../../../src/services/post.service';
 import { pointsService } from '../../../src/services/points.service';
+import { ListSkeleton } from '../../../src/components/common/Skeleton';
+import { markStartup } from '../../../src/utils/startupTimer';
 import { Ionicons } from '@expo/vector-icons';
 
 function getGreeting(): string {
@@ -43,6 +45,10 @@ export default function HomeScreen() {
   const [selectedSportId, setSelectedSportId] = useState<string | null>(null);
   const [recapDismissed, setRecapDismissed] = useState(false);
 
+  useEffect(() => {
+    markStartup('home:first-render');
+  }, []);
+
   const eventsEnabled = useFeature('events');
   const partnersEnabled = useFeature('partners');
   const clubsEnabled = useFeature('clubs');
@@ -55,12 +61,14 @@ export default function HomeScreen() {
   const { data: sports = [] } = useQuery({
     queryKey: ['sports'],
     queryFn: () => sportService.getSports(),
+    staleTime: 5 * 60_000,
   });
 
   const { data: motivation, refetch: refetchMotivation } = useQuery({
     queryKey: ['motivation', 'today'],
     queryFn: () => motivationService.getTodayMotivation(),
     enabled: motivationEnabled,
+    staleTime: 5 * 60_000,
   });
 
   const toggleLikeMotivationMutation = useMutation({
@@ -77,11 +85,13 @@ export default function HomeScreen() {
     queryKey: ['events', 'nearby', latitude, longitude],
     queryFn: () => eventService.getNearbyEvents(latitude || 0, longitude || 0, 30),
     enabled: eventsEnabled && !!latitude && !!longitude,
+    staleTime: 60_000,
   });
 
   const { data: allRunners = [], refetch: refetchUsers } = useQuery({
     queryKey: ['users', 'runners'],
     queryFn: () => userSearchService.getOnlineUsers(),
+    staleTime: 60_000,
   });
 
   const { data: suggestedPartners = [] } = useQuery({
@@ -186,53 +196,52 @@ export default function HomeScreen() {
             <Text style={styles.dateText}>{today}</Text>
           </View>
 
-          {/* ── Quick Actions ── */}
-          <View style={styles.quickActions}>
-            <TouchableOpacity
-              style={styles.createRunBtn}
-              onPress={() => router.push('/(app)/track' as any)}
-              activeOpacity={0.85}
-            >
-              <View style={styles.quickActionIcon}>
-                <Ionicons name="play" size={20} color="#fff" />
-              </View>
-              <Text style={styles.createRunText}>Track Activity</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.quickBtn}
-              onPress={() => router.push('/')}
-              activeOpacity={0.85}
-            >
-              <View style={[styles.quickActionIcon, styles.quickActionIconSecondary]}>
-                <Ionicons name="map-outline" size={18} color={theme.colors.secondary} />
-              </View>
-              <Text style={styles.quickBtnText}>Explore</Text>
-            </TouchableOpacity>
-            {partnersEnabled && (
-              <TouchableOpacity
-                style={styles.quickBtn}
-                onPress={() => router.push('/(app)/partners' as any)}
-                activeOpacity={0.85}
-              >
-                <View style={[styles.quickActionIcon, styles.quickActionIconTertiary]}>
-                  <Ionicons name="people-outline" size={18} color={theme.colors.tertiary} />
-                </View>
-                <Text style={styles.quickBtnText}>Partners</Text>
-              </TouchableOpacity>
-            )}
-            {clubsEnabled && (
-              <TouchableOpacity
-                style={styles.quickBtn}
-                onPress={() => router.push('/(app)/club' as any)}
-                activeOpacity={0.85}
-              >
-                <View style={[styles.quickActionIcon, styles.quickActionIconSecondary]}>
-                  <Ionicons name="shield-half-outline" size={18} color={theme.colors.secondary} />
-                </View>
-                <Text style={styles.quickBtnText}>Clubs</Text>
-              </TouchableOpacity>
-            )}
-          </View>
+          {/* ── Quick Actions (3 large buttons: Events, Partners, Clubs) ── */}
+          {(eventsEnabled || partnersEnabled || clubsEnabled) && (
+            <View style={styles.quickActions}>
+              {eventsEnabled && (
+                <TouchableOpacity
+                  style={styles.quickBtn}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/(app)/(tabs)',
+                      params: { segment: 'events' },
+                    } as any)
+                  }
+                  activeOpacity={0.85}
+                >
+                  <View style={[styles.quickActionIcon, styles.quickActionIconPrimary]}>
+                    <Ionicons name="calendar-outline" size={20} color="#fff" />
+                  </View>
+                  <Text style={styles.quickBtnText}>Events</Text>
+                </TouchableOpacity>
+              )}
+              {partnersEnabled && (
+                <TouchableOpacity
+                  style={styles.quickBtn}
+                  onPress={() => router.push('/(app)/partners' as any)}
+                  activeOpacity={0.85}
+                >
+                  <View style={[styles.quickActionIcon, styles.quickActionIconTertiary]}>
+                    <Ionicons name="people-outline" size={20} color={theme.colors.tertiary} />
+                  </View>
+                  <Text style={styles.quickBtnText}>Partners</Text>
+                </TouchableOpacity>
+              )}
+              {clubsEnabled && (
+                <TouchableOpacity
+                  style={styles.quickBtn}
+                  onPress={() => router.push('/(app)/club' as any)}
+                  activeOpacity={0.85}
+                >
+                  <View style={[styles.quickActionIcon, styles.quickActionIconSecondary]}>
+                    <Ionicons name="shield-half-outline" size={20} color={theme.colors.secondary} />
+                  </View>
+                  <Text style={styles.quickBtnText}>Clubs</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
         </View>
 
         {/* ── Sport Switcher ── */}
@@ -330,7 +339,7 @@ export default function HomeScreen() {
             </View>
 
             {nearbyLoading ? (
-              <ActivityIndicator color={theme.colors.primary} style={{ marginVertical: 20 }} />
+              <ListSkeleton count={2} />
             ) : upcomingEvents.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Ionicons name="map-outline" size={32} color={theme.colors.textMuted} />
@@ -615,6 +624,9 @@ const styles = StyleSheet.create({
   },
   quickActionIconSecondary: {
     backgroundColor: 'rgba(42,183,202,0.15)',
+  },
+  quickActionIconPrimary: {
+    backgroundColor: theme.colors.primary,
   },
   quickActionIconTertiary: {
     backgroundColor: 'rgba(254,215,102,0.15)',

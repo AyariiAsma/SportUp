@@ -135,7 +135,7 @@ export default function RegisterScreen() {
               secureTextEntry
               autoComplete="new-password"
               returnKeyType="done"
-              onSubmitEditing={handleSubmit(onSubmit)}
+              onSubmitEditing={() => { void handleSubmit(onSubmit)(); }}
               onBlur={onBlur}
               onChangeText={onChange}
               value={value}

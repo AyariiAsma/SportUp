@@ -185,7 +185,7 @@ export default function ResetPasswordScreen() {
             secureTextEntry={!showPassword}
             autoComplete="new-password"
             returnKeyType="done"
-            onSubmitEditing={handleSubmit(onSubmit)}
+            onSubmitEditing={() => { void handleSubmit(onSubmit)(); }}
             onBlur={onBlur}
             onChangeText={(txt) => {
               setErrorMsg(null);

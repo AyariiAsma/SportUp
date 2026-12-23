@@ -66,7 +66,7 @@ export default function EventResultsScreen() {
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.list}
-          refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} tintColor={theme.colors.primary} />}
+          refreshControl={<RefreshControl refreshing={isLoading} onRefresh={() => { void refetch(); }} tintColor={theme.colors.primary} />}
         >
           {results.map((item) => (
             <View key={item.id} style={styles.resultRow}>
