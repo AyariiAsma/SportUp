@@ -18,23 +18,5 @@ config.resolver.nodeModulesPaths = [
   path.resolve(workspaceRoot, 'node_modules'),
 ];
 
-// 3. Enable inlineRequires to defer heavy module evaluation until actually used
-const defaultGetTransformOptions = config.transformer?.getTransformOptions;
-config.transformer = {
-  ...config.transformer,
-  getTransformOptions: async (entryPoints, options, getDependenciesOf) => {
-    const base = defaultGetTransformOptions
-      ? await defaultGetTransformOptions(entryPoints, options, getDependenciesOf)
-      : {};
-    return {
-      ...base,
-      transform: {
-        ...(base.transform || {}),
-        experimentalImportSupport: false,
-        inlineRequires: true,
-      },
-    };
-  },
-};
-
+// 3. Use standard Metro transformer (inlineRequires disabled for release stability)
 module.exports = config;

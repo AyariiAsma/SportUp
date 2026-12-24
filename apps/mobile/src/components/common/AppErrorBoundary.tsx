@@ -10,13 +10,14 @@ interface Props {
 
 interface State {
   hasError: boolean;
+  errorMessage: string | null;
 }
 
 export class AppErrorBoundary extends React.Component<Props, State> {
-  state: State = { hasError: false };
+  state: State = { hasError: false, errorMessage: null };
 
-  static getDerivedStateFromError(): State {
-    return { hasError: true };
+  static getDerivedStateFromError(error: Error): State {
+    return { hasError: true, errorMessage: error?.message || String(error) };
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
@@ -24,7 +25,7 @@ export class AppErrorBoundary extends React.Component<Props, State> {
   }
 
   handleReset = () => {
-    this.setState({ hasError: false });
+    this.setState({ hasError: false, errorMessage: null });
   };
 
   render() {
@@ -36,6 +37,11 @@ export class AppErrorBoundary extends React.Component<Props, State> {
           <Text style={styles.subtitle}>
             Don&apos;t worry — any active workout is saved on your device.
           </Text>
+          {this.state.errorMessage ? (
+            <Text style={styles.errorDetail} selectable>
+              {this.state.errorMessage}
+            </Text>
+          ) : null}
           <TouchableOpacity style={styles.btn} onPress={this.handleReset}>
             <Text style={styles.btnText}>Reload Screen</Text>
           </TouchableOpacity>
@@ -66,8 +72,18 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: 'center',
     marginTop: 8,
-    marginBottom: 24,
+    marginBottom: 16,
     lineHeight: 20,
+  },
+  errorDetail: {
+    color: '#ff9e9e',
+    fontSize: 12,
+    textAlign: 'center',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 20,
+    maxWidth: '100%',
   },
   btn: {
     backgroundColor: theme.colors.primary,
