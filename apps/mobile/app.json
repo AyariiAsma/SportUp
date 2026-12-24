@@ -85,7 +85,8 @@
       "expo-sharing",
       "expo-web-browser",
       "expo-image",
-      "expo-status-bar"
+      "expo-status-bar",
+      "./plugins/withDisableMinify"
     ],
     "experiments": {
       "typedRoutes": true
