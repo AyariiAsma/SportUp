@@ -18,14 +18,14 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://sportup-api.onrender.com/api/v1",
+        "EXPO_PUBLIC_API_URL": "https://sportup-8icn.onrender.com/api/v1",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "117731952275-7ls2qrgacoomsc2i7bpnkm575vpt6iuq.apps.googleusercontent.com"
       }
     },
     "production": {
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://sportup-api.onrender.com/api/v1",
+        "EXPO_PUBLIC_API_URL": "https://sportup-8icn.onrender.com/api/v1",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "117731952275-7ls2qrgacoomsc2i7bpnkm575vpt6iuq.apps.googleusercontent.com"
       }
     }

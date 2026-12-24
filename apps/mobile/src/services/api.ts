@@ -22,7 +22,7 @@ export const getApiUrl = (): string => {
     }
   }
 
-  return 'https://sportup-api.onrender.com/api/v1';
+  return 'https://sportup-8icn.onrender.com/api/v1';
 };
 
 export const api = axios.create({
@@ -136,7 +136,7 @@ api.interceptors.response.use(
         }
 
         const { data } = await axios.post(`${getApiUrl()}/auth/refresh`, { refreshToken });
-        
+
         const newAccessToken = data.data.tokens.accessToken;
         const newRefreshToken = data.data.tokens.refreshToken;
 
