@@ -22,7 +22,7 @@ export const getApiUrl = (): string => {
     }
   }
 
-  return 'https://sportup-8icn.onrender.com/api/v1';
+  return 'https://sportup-api.onrender.com/api/v1';
 };
 
 export const api = axios.create({
