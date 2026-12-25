@@ -9,7 +9,7 @@
       "distribution": "internal",
       "env": {
         "EXPO_PUBLIC_API_URL": "http://10.236.117.159:3000/api/v1",
-        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "117231952275-7ls2qrgacoomsc2i7bpnkm575vpt6iuq.apps.googleusercontent.com"
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "117231952275-7ls2qrgacoomsc2t7bpnkm575vpt6iuq.apps.googleusercontent.com"
       }
     },
     "preview": {
@@ -19,14 +19,14 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://sportup-api.onrender.com/api/v1",
-        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "117231952275-7ls2qrgacoomsc2i7bpnkm575vpt6iuq.apps.googleusercontent.com"
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "117231952275-7ls2qrgacoomsc2t7bpnkm575vpt6iuq.apps.googleusercontent.com"
       }
     },
     "production": {
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_API_URL": "https://sportup-api.onrender.com/api/v1",
-        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "117231952275-7ls2qrgacoomsc2i7bpnkm575vpt6iuq.apps.googleusercontent.com"
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "117231952275-7ls2qrgacoomsc2t7bpnkm575vpt6iuq.apps.googleusercontent.com"
       }
     }
   },
